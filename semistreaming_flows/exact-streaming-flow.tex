@@ -1,0 +1,1245 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,mathtools,amsthm,microtype}
+\usepackage{algorithm,algpseudocode,tikz,xcolor}
+\usetikzlibrary{arrows.meta,positioning}
+\definecolor{citegreen}{rgb}{0,0.5,0}
+\usepackage[colorlinks,linkcolor=blue,citecolor=citegreen,urlcolor=blue,
+ pdftitle={A Semi-Streaming Algorithm for Exact Minimum-Cost Flow}]{hyperref}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{claim}[theorem]{Claim}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+\newcommand{\R}{\mathbb R}
+\newcommand{\Z}{\mathbb Z}
+\newcommand{\eps}{\epsilon}
+\newcommand{\tr}{^{\top}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\Ot}{\widetilde O}
+\newcommand{\one}{\mathbf1}
+\newcommand{\dd}{\mathrm d}
+\newcommand{\vin}{v_{\infty}}
+\newcommand{\vt}{v_2}
+\newcommand{\polylog}{\operatorname{polylog}}
+\newcommand{\refpaper}[1]{\href{https://arxiv.org/abs/#1}{arXiv:#1}}
+\newcommand{\proc}[1]{\textsc{#1}}
+\setcounter{tocdepth}{2}
+\allowdisplaybreaks[1]
+\raggedbottom
+\title{A Semi-Streaming Algorithm for Exact Minimum-Cost Flow}
+\author{}
+\date{}
+\begin{document}
+\pagenumbering{roman}
+\maketitle
+\begin{abstract}
+Van den Brand, Song and Weng~\cite{bsw} showed how to compute a minimum-cost flow in subquadratic space. Their streaming algorithm uses $\Ot(n^{3/2})$ space and $\Ot(\sqrt n)$ passes. On the last pass, as it reads each edge, it returns the flow on that edge to inverse polynomial additive error.
+
+We give a randomized algorithm in the same model that uses $\Ot(n)$ bits of working space and $\Ot(\sqrt n)$ passes. With high probability it returns an exact integral minimum-cost flow or reports infeasibility. Here the graph is directed, has $n$ vertices and $m=O(n^2)$ edges, and the capacities, costs and demands are polynomially bounded integers.
+
+We represent a flow by vertex potentials and implicit estimates of regularized Lewis weights. To recover a weight on a given edge, it suffices to replay a polylogarithmic number of updates on that edge. We maintain the estimates needed for replay by sketching changes in effective resistances over intervals of iterations. Separately, we show how to isolate a minimum-cost flow with $O(n\log(nW))$ random bits for data bounded by $W$. This also gives exact integral output with the space and pass bounds of~\cite{bsw}.
+\end{abstract}
+\clearpage
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\section{Introduction}
+
+Van den Brand, Song and Weng~\cite{bsw} showed that one can compute a flow on a graph with $\Theta(n^2)$ edges using only $\Ot(n^{3/2})$ space. Their algorithm takes $\Ot(\sqrt n)$ passes over the edges and returns the amount of flow on each edge to high accuracy. Can we compute the flow in \emph{nearly linear space} with the same number of passes? Can we also return an \emph{exact integral} flow?
+
+In minimum-cost flow we are given a directed graph $G=(V,E)$, capacities $u\in\Z_{\ge0}^E$, costs $c\in\Z^E$, and demands $b\in\Z^V$. A flow $f$ assigns $0\le f_e\le u_e$ to each edge $e$ so that the net flow into each vertex $v$ equals $b_v$. We seek a flow minimizing $\sum_{e\in E}c_e f_e$. We write $n=|V|$ and $m=|E|$, and assume $m=O(n^2)$. Already for the special case of $st$-maximum flow there is an important distinction between computing the value of a flow and computing the flow itself.
+
+\paragraph{Streaming Algorithms}
+In the multi-pass streaming model the algorithm reads the edges one at a time in an arbitrary order. Each pass is a sequential scan of the input. The algorithm retains its working memory between passes. An algorithm using $\Ot(n)$ bits of working memory is called a semi-streaming algorithm~\cite{fkm,mcg}. We include the vertex demands, random seeds retained between passes, and any data structure for answering queries in this space bound. The algorithm can write its answers to a sequential output stream.
+
+Consider first an undirected graph. One approach is to retain a graph with nearly the same cut capacities~\cite{ag09,agm}. A spectral sparsifier preserves the capacity of every cut up to a small relative error. Thus a single pass suffices to approximate the maximum flow \emph{value} in semi-streaming space, by evaluating a minimum cut in the sparsifier~\cite{kpps}. What information would we need to return the flow on each of the original edges? For bipartite matching, another special case of maximum flow, even an exact solution consists of at most $n/2$ edges. Both approximate and exact matchings have been studied extensively in the semi-streaming model~\cite{ajj,lsz,lly}. A capacitated flow can use every edge of a dense graph.
+
+\paragraph{Representing a Flow}
+Consider the example of~\cite[Section~1]{bsw}. Direct a balanced complete bipartite graph from left to right, add edges from $s$ to all left vertices and from all right vertices to $t$, and give these new edges capacity $2n$. Give each bipartite edge capacity either one or two. The bipartite edges form a cut, and we can saturate them all by routing the sum of incident capacities through each outer edge. Every maximum flow must therefore saturate every bipartite edge. Even when all endpoints are public, the flow determines $\Theta(n^2)$ arbitrary bits.
+
+Suppose an algorithm encodes its answer in a string $\mathcal M$ and a decoder must recover the entire flow from $\mathcal M$ alone. The example forces a quadratic length for an exact encoding. Chakrabarti, Jiang, Woodruff and Yasuda~\cite[Theorem~5]{cjwy} proved a lower bound for recovering an approximate solution vector in underdetermined regression. Using this result, van den Brand, Song and Weng~\cite[Theorem~A.2]{bsw} obtain an $\Omega(n^2)$-bit lower bound even for approximating maximum flow within a sufficiently small constant relative error in this encoding model.
+
+Now suppose the decoder is given the edge on which we want to know the flow. In the example, on a bipartite edge $e$ we simply return $u_e$. For the edges incident to $s$ or $t$ we store the sum of incident bipartite capacities at each vertex. The whole data structure consists of $O(n)$ numbers.
+
+This illustrates the edge-query model of~\cite{bsw}. In a stream, when we read $e$ on the last pass, we have exactly the information needed to call the decoder
+\[
+  \mathcal D(\mathcal M,e,c_e,u_e).
+\]
+Here $e$ specifies the endpoints. For parallel edges we include a stable identifier to distinguish occurrences. In two-party communication each player has the same information for its own edges. All answers must describe a single flow. In the streaming model we must also \emph{construct} the representation within the working space bound.
+
+\paragraph{Accuracy}
+For feasible instances with positive integral capacities and costs, the statement of~\cite[Theorem~1.1]{bsw} allows real demands. Its estimates $\widetilde f_e$ satisfy, with high probability,
+\[
+  0\le\widetilde f_e\le u_e,\qquad
+  |\widetilde f_e-f_e|\le\epsilon \quad(e\in E)
+\]
+for a common optimal flow $f$. For polynomially bounded data and $\epsilon^{-1}=\operatorname{poly}(n)$, this gives the bounds in the opening paragraph. With integral data, taking $\epsilon<1/(2mW)$ suffices to recover the exact optimum cost by rounding $\sum_e c_e\widetilde f_e$, where $W$ bounds the absolute edge costs.
+
+Rounding the coordinates is more delicate~\cite[Section~1.1]{bsw}. Suppose one unit must travel from $s$ to $t$ along three internally disjoint paths of equal cost. An optimal flow may split the unit equally among the paths. Rounding its coordinates to the nearest integer gives the zero flow, even if we know all coordinates exactly.
+
+\subsection{Our Results}
+
+We answer both questions affirmatively for integral input data. For polynomially bounded data, $\Ot(\cdot)$ suppresses factors polynomial in $\log n$.
+
+\begin{theorem}[Min-cost Flow, Streaming]\label{main}
+There is a randomized multi-pass streaming algorithm that, given a directed $n$-vertex graph with $m=O(n^2)$ edges and integer capacities, costs and demands of magnitude at most $W\ge 2$, computes w.h.p.\ an exact integral minimum-cost flow or reports that the instance is infeasible. The algorithm uses
+\[
+ n\cdot\polylog(nW)\text{ bits of space}\qquad\text{and}\qquad
+ \sqrt n\cdot\polylog(nW)\text{ passes}.
+\]
+On a feasible instance it returns a data structure that, given an input edge $e$, its identifier, cost and capacity, returns $f_e$ for one common integral minimum-cost flow $f$. In particular, the algorithm can return $f_e$ as it reads $e$ during its last pass. The total time is polynomial in $n$ and $\log W$.
+\end{theorem}
+
+We take identifiers in $[m]$, for example the positions of the edges in a fixed stream order. For simple graphs one may instead use the ordered pair of endpoints, encoded in $[n^2]$. The identifier lets us use the same random perturbation of the edge cost in all passes. For comparison, on polynomially bounded data and at inverse polynomial accuracy, van den Brand, Song and Weng~\cite[Theorem~1.1]{bsw} give $\Ot(mn)$ total time and $\Ot(\sqrt n)$ time per edge query. Our implementation uses $O(n\cdot\polylog(nW))$ bit operations per final edge query, of which the evaluation of the perturbation accounts for the factor $n$. Our polynomial bound on total time allows a slower Laplacian solver in the stored graph (Appendix~\ref{lap}).
+
+\paragraph{Maximum Flow}
+To compute an $st$-maximum flow, add an edge $(t,s)$ of capacity $\sum_e u_e$ and cost $-1$. Give all other edges cost zero and set $b=0$. Any circulation restricts to an $st$-flow of value $f_{(t,s)}$, and any $st$-flow of nonnegative value extends to such a circulation. Thus Theorem~\ref{main} also returns an exact integral maximum flow on the original edges.
+
+\paragraph{Exact Output by Isolation}
+As pointed out in~\cite[Section~1.1]{bsw}, for integer inputs one can obtain an exact solution by rounding if the minimum-cost flow is unique. For nonunique optima we can first break ties. The isolation lemma of Mulmuley, Vazirani and Vazirani~\cite{mvv} and the integer-coefficient version of Klivans and Spielman~\cite{ks}, applied to flows by Daitch and Spielman~\cite[Lemmas~3.12--3.13]{ds}, suggest perturbing the cost of each edge independently. This is also how the communication algorithm of~\cite[Section~6.3]{bsw} obtains an integral solution. In the streaming model we have to remember this perturbation, since we must return to the same instance in every pass. Storing one independent random number for every edge could already use $\Omega(n^2)$ space. We show the following.
+
+\begin{theorem}[Isolation of Min-cost Flows]\label{isolate}
+Given the parameters of Theorem~\ref{main}, one can sample a perturbation using $O(n\log(nW))$ random bits. Given the seed, $c_e$ and the identifier of $e$, one can compute an integer cost $c'_e$ of magnitude $\operatorname{poly}(nW)$ in $O(n\cdot\polylog(nW))$ bit operations. On every fixed feasible input, w.h.p.\ the minimum-cost flow for $c'$ is unique and is also a minimum-cost flow for $c$.
+\end{theorem}
+
+Consequently, for integral demands and positive integral costs and capacities as in~\cite[Theorem~1.1]{bsw}, one can use Theorem~\ref{isolate} followed by a single call to their algorithm with $\epsilon=1/4$. On the joint success event all answers are within $1/4$ of the corresponding entries of the unique integral optimum. Rounding gives exact answers in the space and pass bounds of~\cite{bsw} with polynomially enlarged $W$.
+
+\paragraph{Communication Complexity}
+Suppose two parties each hold a subset of the edges and know the demands. They can concatenate their streams and communicate the contents of memory at the boundaries of the two streams. Each party answers the queries on its own edges. Thus Theorem~\ref{main} also gives an $\Ot(n^{3/2})$-bit protocol for polynomially bounded data. This matches the dependence on $n$ in~\cite[Theorem~1.2]{gj} and~\cite[Theorem~1.2]{bsw}. The latter protocol sends only the new part of the transcript in each pass. Although we can now send the entire memory in $\Ot(n)$ bits, the number of passes is still $\Ot(\sqrt n)$.
+
+\subsection{Techniques}
+
+\paragraph{Storing a Flow}
+Following~\cite[Section~3.1]{bsw}, we use $x$ for the flow variable of the linear program and $f$ for the output. Let $A\in\{-1,0,1\}^{E\times V}$ be the edge-vertex incidence matrix, so the demand constraint is $A\tr x=b$. A useful observation of~\cite[Section~1.2, footnote~3]{bsw} is that for a separable barrier an exactly centered flow can be represented by a vector $y\in\R^V$. For example, for the logarithmic barrier $\phi_e(x_e)=-\log x_e-\log(u_e-x_e)$, the optimality conditions at parameter $t$ give
+\[
+ \phi'_e(x_e)=(Ay)_e-tc_e.
+\]
+Hence given an edge $(v_1,v_2)$, we can recover $x_e$ from $y_{v_2}-y_{v_1}$, $t$, $c_e$ and $u_e$ by inverting a monotone function. This works no matter how many edges carry flow.
+
+There are two difficulties with applying this idea. First, the iterates of an interior point method (IPM) are usually only approximately centered. If the above equality has an error on each edge, we might have to remember $m$ errors. Second, the logarithmic barrier leads to $\Ot(\sqrt m)$ iterations. To obtain $\Ot(\sqrt n)$ iterations, we use a variant of the Lee--Sidford (LS) central path~\cite{ls,bll}. Now the left hand side is $w_e\phi'_e(x_e)$, where the weights $w_e$ themselves depend on the flow. How do we store these $m$ weights?
+
+Liu, Liu and Yang~\cite[Section~3.4.2 and Appendix~C]{lly} use a representation of this form with a dictionary of modified barrier weights for unit-capacity flows. As in their algorithm, we address the first difficulty by \emph{defining} the flow on each edge via the potentials, even in the middle of a Newton iteration. The error we need to correct is then a vector of vertex imbalances. We allow a small flow to a ground vertex, which lets us start at $x=u/2$ even though this flow may violate the demands. We address the second difficulty by giving a representation of the weights that only needs a short history of the IPM.
+
+\paragraph{Forgetting Previous Iterations}
+The algorithm of~\cite{bsw} stores a transcript of $\Ot(\sqrt n)$ iterations. Each iteration adds $\Ot(n)$ space to the transcript. In our algorithm, once we have fixed certain vertex potentials and sketches, the update of $w_e$ can be performed using only the previous value of $w_e$ and the data of $e$. We show that starting this computation with an arbitrary weight a polylogarithmic number of iterations ago already gives the desired accuracy. Thus we can discard the beginning of the transcript.
+
+This raises another question. The sketches used in the weight update should give very similar errors in two consecutive iterations. Otherwise we might be forced to take much smaller steps on the central path. Using the same random sketch throughout the IPM would introduce dependencies between the sketch and the flow being sketched. We instead sample fresh randomness to estimate the \emph{difference} between two log effective resistances once both flows have been computed. To avoid storing one such estimate per iteration, we gradually replace estimates for short intervals of iterations by estimates for longer intervals.
+
+\paragraph{Isolating a Flow}
+We use two perturbations, each of which is $\min\{m,2n\}$-wise independent. After the first perturbation we argue that fewer than $2n$ edges can carry different amounts of flow in different optima. Otherwise, on a fixed set of $2n$ such edges, the random costs would have to be vertex potential differences. This is sufficiently unlikely that we can union bound over all choices of the $2n$ edges. On the remaining edges where the optimum can vary, the second perturbation is fully independent. Importantly, we never have to find these edges.
+
+\subsection{Related Work and Comparison}\label{related}
+
+Table~\ref{prior} compares the bounds for computing a matching or a flow. Theorem numbers refer to the full versions in the bibliography. Throughout this comparison the numerical data are polynomially bounded integers. For the two results of Liu, Liu and Yang~\cite{lly} on exact matching we distinguish the randomized and deterministic bounds. Their flow subroutine has a different output guarantee, which we discuss below.
+
+\begin{table}[ht]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+Problem and output & Reference & Space & Passes\\
+\midrule
+Cardinality matching, exact & \cite[Thm.~2]{ajj} & $\Ot(n)$ & $n^{3/4+o(1)}$\\
+ & \cite[Cor.~3]{hlmt} & $\Ot(n)$ & $n^{2/3+o(1)}$\\
+\addlinespace
+Weighted matching, exact & \cite[Thm.~1.3]{lsz} & $\Ot(n)$ & $\Ot(\sqrt m)$\\
+ & \cite[Thm.~2]{lly}, deterministic & $\Ot(n)$ & $\Ot(\sqrt m)$\\
+ & \cite[Thm.~1]{lly}, randomized & $\Ot(n)$ & $\min\{m^{10/21+o(1)},n^{2/3+o(1)}\}$\\
+ & Theorem~\ref{main} & $\Ot(n)$ & $\Ot(\sqrt n)$\\
+\addlinespace
+Min-cost flow, edge error $\epsilon$ & \cite[Thm.~1.1]{bsw} & $\Ot(n^{3/2})$ & $\Ot(\sqrt n)$\\
+Min-cost flow, exact & \cite{bsw} + Theorem~\ref{isolate} & $\Ot(n^{3/2})$ & $\Ot(\sqrt n)$\\
+ & Theorem~\ref{main} & $\Ot(n)$ & $\Ot(\sqrt n)$\\
+\bottomrule
+\end{tabular}
+\caption{Multi-pass streaming bounds. Matchings are bipartite and can be stored explicitly. Flow entries are returned on reading their edges. The rows using~\cite{bsw} assume feasibility, positive costs and capacities, and integral demands. The approximation row allows inverse polynomial $\epsilon$. The isolation row uses $\epsilon=1/4$.}\label{prior}
+\end{table}
+
+\paragraph{Approximate Matching}
+For maximum weight matching, Paz and Schwartzman~\cite{ps} obtain a $(2+\epsilon)$-approximation in one pass. For a $(1-\epsilon)$ fraction of the optimum, the multi-pass literature includes augmenting paths~\cite{mcg05}, linear programming~\cite{ag,ag18}, auctions~\cite{alt,lkk} and reductions to unweighted matching~\cite{gkms,bcd}. Assadi et al.~\cite[Theorem~1]{ajj} give a deterministic $O(\epsilon^{-1}\log n\log(2/\epsilon))$-pass algorithm for bipartite cardinality matching. Assadi~\cite{ass} gives $O(\epsilon^{-1}\log n)$ passes for general weighted matching. Even for cardinality matching, using a relative approximation alone to distinguish optima of sizes $n/2$ and $n/2-1$ requires $\epsilon<2/n$.
+
+\paragraph{Exact Matching}
+Classical algorithms for assignment~\cite{kuhn,mun} and bipartite cardinality matching~\cite{hk} repeatedly augment a partial matching. One can find an augmenting path by searching the directed residual graph.
+Assadi et al.~\cite[Theorem~2]{ajj} first find a matching close to optimal and then use directed reachability to find the remaining augmenting paths. Hoppenworth et al.~\cite[Theorem~2 and Corollary~3]{hlmt} give an $n^{1/3+o(1)}$-pass algorithm for directed single-source shortest paths with nonnegative polynomially bounded integer lengths, yielding the second bound in Table~\ref{prior}. For weighted matching, Liu, Liu and Yang~\cite{lly} combine the cost scaling framework of Gabow and Tarjan~\cite{gab} with shortest path repairs. Their randomized algorithm uses different ways of finding the partial matching in sparse and dense graphs.
+
+To apply Theorem~\ref{main} to a weighted bipartite graph, orient its edges from left to right and give each edge cost equal to the negative of its weight. Add zero-cost edges from a source to the left side and from the right side to a sink. Give all these edges unit capacity and add a zero-cost return edge from the sink to the source of capacity $n$. Every integral circulation selects a matching whose weight is the negative of the circulation cost. Conversely, each matching extends to such a circulation. We can generate the additional edges in each pass and store the selected edges on the last pass. On dense graphs this gives $\Ot(\sqrt n)$ passes compared with $n^{2/3+o(1)}$ in~\cite{lly}. For $m=n^{1+\delta}$ with fixed $0<\delta<1/20$, their $m^{10/21+o(1)}$ bound is smaller. If the graph itself fits in memory, one pass suffices.
+
+\paragraph{Uncapacitated Flows}
+For transshipment on an undirected graph with nonnegative lengths, we want to route the demands at minimum cost with no capacities on the edges. Becker et al.~\cite{bfkl} give a deterministic $(1+\epsilon)$-approximation in $\Ot(\epsilon^{-2})$ passes. Assadi et al.~\cite[Theorem~4]{ajj} give a randomized algorithm using $\Ot(\epsilon^{-1})$ passes. Both use semi-streaming space. Taking one unit of demand between $s$ and $t$ gives the corresponding bounds for approximating their distance.
+
+\paragraph{From Unit Capacities to General Flows}
+Offline, M\k{a}dry~\cite{mad} and Cohen et al.~\cite{cmsv} developed electrical flow IPMs for unit-capacity maximum flow and minimum-cost flow, respectively. Chen et al.~\cite{ckl} give an $m^{1+o(1)}$-time algorithm for minimum-cost flow with polynomially bounded integral data. Their algorithms can revisit individual edges. In a stream, retrieving a single forgotten edge may take a full pass.
+
+For a direct comparison with~\cite[Theorem~14]{lly}, consider $m\ge 2$ unit-capacity arcs with stable identifiers, no isolated vertices, integer costs bounded by $m^{O(1)}$ in magnitude and midpoint demands $b=A\tr(\one/2)$. For $0\le\eta\le1/14$ their deterministic subroutine uses
+\[
+  \Ot(n+m^{1/2+3\eta})\text{ space}\qquad\text{and}\qquad
+  \Ot(m^{1/2-\eta})\text{ passes}.
+\]
+Writing $h$ for their queryable fractional flow, $\pi$ for the potentials and $s=c-A\pi$ for the reduced costs, their guarantees are~\cite[Definition~7 and Theorem~14]{lly}
+\[
+ \norm{A\tr h-b}_1=\Ot(m^{6\eta}),\qquad
+ \sum_{e\in E}\big[(s_e)_+h_e+(-s_e)_+(1-h_e)\big]\le m^{-10},
+\]
+where $(z)_+=\max\{z,0\}$. For example, $\eta=1/42$ gives $\Ot(m^{10/21})$ passes and $\Ot(n+m^{4/7})$ space. Their matching algorithm uses this choice for $n<m\le n^{7/5}$, where $m^{4/7}\le n^{4/5}$. At $m=n^{7/5}$ the two pass bounds in Table~\ref{prior} for their randomized algorithm agree up to $n^{o(1)}$ factors.
+
+Substituting parallel unit arcs for an edge of capacity $u_e$ would make the number of arcs $\sum_e u_e$. Theorem~\ref{main} works on the original edges and has only polylogarithmic dependence on the capacities. After isolation, Lemmas~\ref{near} and~\ref{last} turn inverse polynomial errors in demands and objective into a coordinatewise guarantee.
+
+
+\paragraph{Interior Point Methods}
+Lee and Sidford~\cite{ls,ls19} gave interior point methods whose iteration bounds depend on the rank of the constraint matrix. Van den Brand et al.~\cite{bll} develop the two-sided LP formulation we use here. It allows us to include capacities in the barrier while keeping the incidence matrix at $n$ columns. In the streaming setting, Liu et al.~\cite[Theorem~1.3]{lsz} obtain an exact maximum weight bipartite matching in $\Ot(\sqrt m)$ passes and $\Ot(n)$ space. Liu, Liu and Yang~\cite[Theorems~1 and~14]{lly} improve the randomized matching bound and give a streaming IPM for unit-capacity flows with approximate demands. Their representation stores just those barrier coefficients that have changed from their defaults. On the Lee--Sidford path the weights of all $m$ edges can change in the same iteration. Sections~\ref{ipm} and~\ref{interval} address the space required by these changes.
+
+\paragraph{Maintaining Leverage Scores}
+Van den Brand et al.~\cite[Section~7]{blss} use random projections to detect changes in leverage scores over intervals of power-of-two length. Related methods maintain regularized Lewis weights under row rescaling~\cite[Section~5 and Appendix~C]{bll}. In the streaming model, van den Brand, Song and Weng~\cite[Theorem~4.8]{bsw} give an implicit representation of approximate Lewis weights at a given flow. Here the accuracy needed from the sketches depends on how far the flow moves. Section~\ref{interval} bounds the change of the estimation error even when we discard a sketch and replace it by another.
+
+\paragraph{Isolation}
+Chari, Rohatgi and Srinivasan~\cite{crs} give randomness-efficient isolation for set systems. Liu et al.~\cite[Appendix~C]{lsz} implement it in a stream, using the bound $n^n$ on the number of matchings. This count can be much larger for flows. A capacitated flow instance can have $2^{\Omega(m)}$ optimum integral flows. For example, take edge-disjoint pairs of opposite unit-capacity arcs with zero costs and demands, and put the same bit on both arcs of each pair. Our argument uses the geometry of the optimal face, as in the cycle argument for bipartite matching of Fenner, Gurjar and Thierauf~\cite[Lemma~3.2]{fgt} and the face-based approach to isolation for $0$--$1$ polytopes of Gurjar, Thierauf and Vishnoi~\cite{gtv}. We bound the number of coordinates on which the optimum can still vary after one perturbation.
+
+\paragraph{Cuts, Certificates and Communication}
+Mukhopadhyay and Nanongkai~\cite{mn} compute a global minimum cut of a weighted undirected graph in $O(\log n)$ passes and $\Ot(n)$ space. For a prescribed pair $s,t$ in unweighted undirected graphs, Rubinstein, Schramm and Weinberg~\cite{rsw} and Jiang, Nanongkai and Sawettamalya~\cite{jns} give $\Ot(n^{5/3})$ and $\Ot(n^{8/5})$ cut-query bounds, respectively. A cut query can be simulated with $O(\log n)$ bits by adding the two local cut sizes. For bipartite maximum matching, Blikstad et al.~\cite[Theorem~1.1]{bbe} give a deterministic $O(n\log^2 n)$-bit protocol. For general minimum-cost flow the protocols in~\cite{gj,bsw} use $\Ot(n^{3/2})$ bits and let each player recover the flow on its edges. The encoding lower bound in~\cite[Theorem~A.2]{bsw} allows the decoder only the message. It leaves open the communication needed when each player can use its own input. In a model with a prover, Trabelsi~\cite[Theorems~1.1--1.2]{tra} shows that rounded vertex potentials certify the exact maximum flow \emph{value} with $\Ot(n)$ total help and space in annotated streaming.
+
+\paragraph{Pass Lower Bounds}
+Guruswami and Onak~\cite{go} proved superlinear space lower bounds for constant-pass perfect matching. Chen et al.~\cite{ckp} show that $o(\sqrt{\log n})$ passes require $n^{2-o(1)}$ space even for directed $st$-reachability, which reduces to testing whether a unit-capacity maximum flow has positive value. For the weighted $st$-cut value, Assadi, Chen and Khanna~\cite{ack} give an $\Omega(n^2/p^5)$ space lower bound for $p$ passes, improved to $\widetilde\Omega(n^2/p^3)$ by Assadi et al.~\cite[Corollary~1.1]{agl}. Both reductions for weighted $st$-cut use exponentially large capacities. The bounds in Table~\ref{prior} concern polynomially bounded capacities.
+
+\section{Preliminaries}\label{prelim}
+
+\paragraph{Notation}
+We follow the two-sided LP notation of~\cite{bll,bsw}. We write $x$ for the primal flow, $s$ for reduced costs, and $f$ for the integral flow we return. The unscaled potential $\pi$ and barrier parameter $\mu$ of the edge optimality equation correspond to $y=t\pi$ and $t=1/\mu$ in our equations. The distinction between $w$ and $\tau$ matters throughout the proof. We use $w$ for the weights held fixed during a Newton solve and $\tau$ for the target computed from the leverage scores $\sigma$. We write $H$ for the dual Hessian and $L$ for the Laplacian used to estimate the weights. Both are grounded Laplacians.
+
+\paragraph{Conventions}
+
+We write w.h.p.\ if the failure probability is at most $1/\operatorname{poly}(n)$, and $[k]=\{1,\ldots,k\}$. All logarithms are natural unless a base is indicated. We write $\Ot(f)$ for $f\cdot\polylog(nW)$ throughout. A preliminary pass suffices to determine $m$ and $W$ if necessary. We ignore zero capacity edges and optimize self-loops separately by sending their full capacity for negative cost and zero otherwise. We make the same decisions when returning the flow. We keep $m$ as the original edge count in our parameters. If no edges remain, we just check whether $b=0$.
+
+We use the edge-by-vertex orientation and the convention for implicit vectors of~\cite[Section~2]{bsw}. For $e=(v,w)$ let $a_e=\chi_w-\chi_v$ where $\chi_v$ is the $v$-th unit vector. The $e$-th row of $A$ is $a_e\tr$. For a vector $z$, $D_z$ denotes the diagonal matrix with entries $z_i$. Products of vectors, powers, and scalar functions of vectors are applied entrywise. For $w>0$ and a positive definite matrix $H$ we write
+\[
+ \norm z_w^2=\sum_e w_e z_e^2,\qquad \norm y_H^2=y\tr H y .
+\]
+We use $H_1\approx_\eps H_2$ if $e^{-\eps}H_2\preceq H_1\preceq e^\eps H_2$, and use the analogous notation for positive vectors with entrywise inequalities.
+
+\begin{definition}[Implicit Representation]\label{implicit}
+An implicit representation of $z\in\R^E$ is a data structure that, given an edge $e$, its identifier, cost and capacity, returns $z_e$ without any additional passes over the input.
+\end{definition}
+
+\paragraph{Electrical Flows}
+We use the resistance and projection notation of Spielman and Srivastava~\cite[Lemma~3]{ss}, with an additional ground vertex. For conductances $q\in\R^E_{>0}$ and $\beta>0$, let
+\[
+ U=\begin{bmatrix}D_{\sqrt q} A\\ \sqrt\beta I_n\end{bmatrix},\qquad
+ L=U\tr U=A\tr D_q A+\beta I_n,\qquad \Pi=UL^{-1}U\tr.
+\]
+We can think of the last $n$ rows as edges of conductance $\beta$ to a common ground vertex whose potential is zero. For a unit demand from the tail of $e$ to its head, $L^{-1}a_e$ gives the vertex potentials. The effective resistance is $R_e=a_e\tr L^{-1}a_e$. The leverage score $\sigma_e=\Pi_{ee}=q_eR_e$ is the fraction of the electrical energy spent on $e$. Since $\Pi$ is an orthogonal projection of rank $n$, we have $0\le\sigma_e\le1$ and $\sum_{e\in E}\sigma_e\le n$.
+
+\begin{lemma}[Streaming Laplacian Systems]\label{solve}
+Suppose $q$ has an implicit representation and all conductances, including $\beta$, are between $K^{-O(1)}$ and $K^{O(1)}$, where $K\ge n+m+2$. Given a right hand side of norm at most $K^{O(1)}$, one can solve a system in $L$ to any prescribed $K^{-O(1)}$ absolute error w.h.p.\ using $\polylog(K)$ passes and $n\cdot\polylog(K)$ additional bits. Here the conductances can be evaluated to the requisite inverse polynomial accuracy.
+\end{lemma}
+
+We follow the preconditioned iteration in~\cite[Section~2.3]{lsz} and its grounded version in~\cite[Lemmas~24--25]{lly} with a randomized sparsifier and an explicit dependence on $\log K$. For the one-pass sparsification with queryable weights see also~\cite[Lemma~2.1]{bsw} and~\cite[Theorem~1.1]{kpps}. We include a proof in Appendix~\ref{lap} to specify the bit complexity and space used by the solver. The idea is to store a constant factor spectral sparsifier and use it as a preconditioner. Each multiplication by the original Laplacian takes one pass, since we can query $q_e$ when reading $e$.
+
+\section{Technique Overview}\label{overview}
+
+We first explain our algorithm in terms of flows and vertex potentials. We then discuss the use of Lewis weights and why updating them using sketches requires some care. Finally, we describe which information we keep from previous iterations. In this section we omit precision parameters and assume that the optimum has already been made unique.
+
+\subsection{High-Level Idea: Storing Flows in Nearly Linear Space}
+
+We use the weighted barrier convention of Lee and Sidford~\cite{ls19}. Write $\Phi''(x)=\diag(\phi_i''(x_i))$. The parameter $t$ multiplying the cost is the reciprocal of the barrier parameter $\mu$ in~\cite{bll,bsw}. In particular, if $\pi$ denotes the usual unscaled vertex potentials, then $y=t\pi$. Consider the following optimization problem for $t>0$ and some edge weights $w_e>0$,
+\begin{equation}\label{penalty}
+ \min_{0<x<u}\quad t\left(c\tr x+\frac M2\norm{A\tr x-b}_2^2\right)+\sum_{e\in E}w_e\phi_e(x_e).
+\end{equation}
+Here $M$ is a large penalty parameter. The auxiliary star in~\cite[Section~6.1]{bsw}, following~\cite[Section~7]{bll}, routes the initial imbalance of the midpoint flow. We use a quadratic cost on the star. To see the correspondence, add a ground vertex. If the original edges carry $x$, the new edges to this vertex have to carry $A\tr x-b$ to satisfy the demands at the original vertices. The added vertex has demand $-\sum_v b_v$. Each new edge can carry flow in either direction. On feasible instances, choosing $M$ sufficiently large ensures that very little flow is sent on these edges at the end of the algorithm.
+
+For fixed weights this is a separable convex network problem. Recovering an edge flow from a potential difference and using its derivative in a Laplacian Newton system are classical dual operations for these problems~\cite[Section~II, Eq.~(3)]{zroj}. Let $y=-Mt(A\tr x-b)$ at the minimizer of~\eqref{penalty}. Differentiating with respect to the flow on $e=(v,w')$ gives
+\begin{equation}\label{query}
+ x_e=(\phi'_e)^{-1}\left(\frac{y_{w'}-y_v-tc_e}{w_e}\right).
+\end{equation}
+Equivalently, the reduced costs $s=c-A\pi$ satisfy $s+\mu w\phi'(x)=0$. For $u_e=1$ this is precisely the equal-weight case of~\cite[Eq.~(16)]{lly}, with their two barrier coefficients set to $w_e$. The identity holds for every trial potential in our algorithm. This suggests the following way to compute the minimizer. Guess potentials $y$ and use~\eqref{query} to send flow on every edge. Check the resulting demands, including the flow to ground, and change the potentials to correct the error. To see how to change them, observe that if we increase $y_{w'}$ by a small amount $\Delta$, the flow into $w'$ on $e$ increases by approximately
+\[
+ \frac{\Delta}{w_e\phi''_e(x_e)}.
+\]
+Thus, to first order, the change in the flow is an electrical flow with conductances $1/(w_e\phi''_e(x_e))$. Computing the corresponding potentials amounts to solving a Laplacian system. For this we can use Lemma~\ref{solve} as long as we have an implicit representation of $w$.
+
+Observe the difference between storing this flow and storing a sequence of augmenting flows. At any point in the above computation, an edge query uses just the current potentials and the current weight of the edge. In particular, when we replace $y$ by $y+\Delta y$ we need no record of the number of electrical flows we computed to arrive at $y$.
+
+\subsection{Review of the LS Central Path}
+
+How does the choice of weights in~\eqref{penalty} affect the number of iterations? We recall the analysis of~\cite{ls,ls19,bll}. Consider increasing $t$ and $y$ by the same factor $1+\theta$. In~\eqref{query} the argument of the inverse derivative increases by $\theta\phi'_e(x_e)$. Write $d_e=1/\sqrt{\phi''_e(x_e)}$. To first order, the change in $x_e$ measured in units of $d_e$ is $\theta d_e\phi'_e(x_e)$, which has absolute value at most $\theta$. Bounding the Euclidean norm of these changes gives $\theta\sqrt m$. Keeping this norm small would suggest $\theta=O(1/\sqrt m)$.
+
+For the LS central path we instead measure the change in the $w$ norm. If $\sum_e w_e=O(n)$, we obtain $O(\theta\sqrt n)$. For this argument to work we also need to ensure that correcting the demands does not change any individual edge too much. An edge with very small weight might otherwise change by much more than its distance to a capacity bound.
+
+To see which weights to use, let $H$ be the Laplacian for the electrical correction, including the ground edges. For any change of potentials $\Delta y$,
+\[
+ \frac{d_e}{w_e}|a_e\tr\Delta y|
+ \le \sqrt{\frac{(d_e^2/w_e)a_e\tr H^{-1}a_e}{w_e}}\norm{\Delta y}_H .
+\]
+The numerator inside the square root is precisely a leverage score. Thus it is useful to choose $w_e$ at least proportional to this leverage score, while keeping the sum of the weights small. This is the motivation for using Lewis weights. We use a slightly different power of $w_e$ in the conductance for computing leverage scores and add a small regularizer. The former gives us a strict contraction in the update of $w_e$, and the latter ensures that the weights cannot be arbitrarily small.
+
+\subsection{Streaming Implementation}
+
+Suppose for the moment that we can compute an estimate $\widehat\rho_e$ of the log effective resistance of $e$. We update $\log w_e$ by moving a small fraction of the way to the log of the regularized leverage score. Since the conductance has the form $d_e^2w_e^{-a}$, a query for the new weight needs the old weight, the two endpoint potentials, and $\widehat\rho_e$. The latter can be queried from a small number of vectors of potentials using the random projection of electrical flows from~\cite[Theorem~2]{ss}, as in the Lewis weight queries of~\cite[Theorem~4.8]{bsw}. It therefore seems that we can represent the new weights using $\Ot(n)$ space. However, the old weights are themselves given implicitly. Recursively expanding these queries gives a transcript with $\Ot(n)$ space \emph{per iteration}.
+
+We show in Section~\ref{ipm} that when we fix the potentials and resistance estimates in this transcript, the dependence on an earlier weight decays geometrically. We can therefore start all queries from weight one sufficiently far in the past. This solves the space problem for the weights, provided that each estimate $\widehat\rho$ used by the transcript has a small representation.
+
+\paragraph{Estimating Changes in Effective Resistances}
+Why can we not just compute a new sketch in each iteration? A sketch of size $\Ot(n)$ can have inverse polylogarithmic error $\delta$ on every log resistance. The error measured in the leverage score norm may then be as large as $\delta\sqrt n$. This would lose the very improvement we obtained by using the LS central path. What we need for our update is that the \emph{change} in this error has small norm.
+
+Following the use of a shared projection to detect changes in leverage scores~\cite[Section~7]{blss}, consider the electrical flows for the same unit demand in two consecutive iterations, normalized to have energy one and expressed in energy coordinates. If these two vectors are identical, using the same random signs to sketch both gives exactly the same error. More generally the difference in errors is bounded by $O(\delta)$ times the distance between the vectors. This lets us charge the error of the difference to the movement of the IPM itself. We sample the signs after both flows have been fixed.
+
+\paragraph{Storing the Changes}
+We could add up all these estimates of differences to estimate the current log resistance. Unfortunately, this again requires one sketch per iteration. Consider, for example, estimating the change from iteration $0$ to iteration $8$. Once we reach iteration $8$, we could replace the estimates for $[0,4]$ and $[4,8]$ by a single estimate for $[0,8]$. The error bound for this replacement grows with the length of the interval, here eight iterations. We therefore make only $1/8$ of this replacement in each of the next eight iterations. We do this simultaneously for all powers of two. Section~\ref{interval} proves that we can implement these replacements with $O(\log n)$ active intervals for polynomially bounded data, even though the norm in which we have to measure their errors changes in every iteration.
+
+\section{Low Space Implementation of the IPM}\label{ipm}
+
+\subsection{Overview of the Analysis}
+
+We now give the IPM and its implementation. In this section $c$ denotes the costs after isolation. We defer the computation of these costs, the initialization and the choice of the final point to Section~\ref{end}. For the analysis we fix a power of two $K$ at least
+\[
+ \max\{K_0,(n+m+W+\norm c_\infty+2)^{10}\}
+\]
+and at most twice this lower bound, where $K_0$ is a sufficiently large absolute constant. A polynomial upper bound on $\norm c_\infty$ suffices in this definition. In particular $\log K=O(\log(nW))$.
+
+We distinguish two questions concerning the change in the weights.
+\begin{enumerate}
+\item If we recompute the flow, the vertex potentials and the effective resistances every time we change the weights, can we bound how far the weights move in one iteration? We prove this in Sections~\ref{motion} and~\ref{damping}. Here we require a bound on the change in the error of our estimates of the effective resistances, which we prove in Section~\ref{interval}.
+\item Given the potentials and estimates computed by the algorithm, how many of the previous iterations do we have to remember in order to query a weight? In Section~\ref{replay} we show that a polylogarithmic number suffices.
+\end{enumerate}
+In the first question changing a weight on one edge may change the flow on every other edge. In the second question we are given the information that accounts for this dependence. We can therefore answer the query by a scalar computation on a single edge.
+
+\subsection{The Interior Point Method}\label{definitions}
+
+We index edges by $i\in[m]$ and iterations by $j$. We use superscripts in parentheses for time, so $w^{(j)}_i$ is the weight of edge $i$ in iteration $j$. We omit the superscript when discussing a single center. The scalar schedule is $t_0,\ldots,t_T$. Let $\xi$ be a power of two in $[1/(4\log K),1/(2\log K)]$ and put
+\[
+ \begin{array}{llll}
+ a=1+\xi, & p=2/(1+a), & \nu=\min(1,n/m), & \gamma=\xi^2,\\
+ \vin=\xi^{10}, & \vt=\xi^{14}, & \theta=\xi^{22}/\sqrt n, & \delta=\xi^{14}.
+ \end{array}
+\]
+Here $p$ is the Lewis weight parameter, $\gamma$ is the step size for updating the log weights, and $\theta$ is the step size for increasing $t$. We use $\vin$ and $\vt$ to bound the change in the log weights in two different norms. The sketch accuracy is $\delta$. We allow additive errors $\kappa=K^{-C}$ for a sufficiently large absolute constant $C$.
+
+\paragraph{The Barrier and Its Local Scale}
+We use the two-sided log barrier of~\cite[Section~4]{bll}. Its inverse square root Hessian $\Phi''(x)^{-1/2}$ is diagonal. We write $d_i$ for the diagonal entries, reserving $R_i$ for effective resistance.
+
+\begin{definition}[Centered Flow]\label{center}
+For $0<x_i<u_i$ define
+\[
+ \phi_i(x_i)=-\log x_i-\log(u_i-x_i),\qquad
+ d_i(x_i)=1/\sqrt{\phi_i''(x_i)},\qquad \psi_i=(\phi_i')^{-1}.
+\]
+We use $|d_i'|\le1$, $|d_i\phi_i'|\le1$, and $-d_i'd_i\phi_i'\in[0,1]$, all by direct differentiation. Let $M=K^{10}$. Given log weights $\ell$, weights $w=\exp \ell$ and path parameter $t>0$, define the center by
+\begin{equation}
+ x_i=\psi_i((a_i\tr y-tc_i)/w_i),\qquad
+ A\tr x-b+\alpha y=0,\qquad \alpha=1/(Mt). \label{cen}
+\end{equation}
+\end{definition}
+The center exists and is unique. Minimize the strictly convex function
+$t(c\tr x+\tfrac M2\norm{A\tr x-b}_2^2)+\sum_i w_i\phi_i(x_i)$
+in the open box and set $y=-Mt(A\tr x-b)$. More generally, for a trial $y$ let $x(y)$ be given by the first equation of~\eqref{cen}. Write $\Phi_w(x)=\sum_i w_i\phi_i(x_i)$ and let $\Phi_w^*$ be its convex conjugate. The dual centering objective and its gradient are
+\[
+ F_t(y)=\Phi_w^*(Ay-tc)-b\tr y+\tfrac{\alpha}{2}\norm y_2^2,
+ \qquad \nabla F_t(y)=A\tr x(y)-b+\alpha y.
+\]
+Indeed, maximizing $(Ay-tc)\tr x-\Phi_w(x)$ separates over the edges, and each maximizer is $x_i(y)$. As in the centering equation of~\cite[Eq.~(22)]{lly}, the Jacobian of the residual is a grounded Laplacian. Here the grounding term is $\alpha I$ throughout the solve, and
+\[
+ H=\nabla^2 F_t(y)=A\tr D_{d^2/w} A+\alpha I .
+\]
+For $t=0$ we define $x=u/2$ and $y=0$. In particular no feasibility assumption is needed for the center to exist.
+
+\begin{definition}[Regularized Lewis Weight Update]\label{lewis}
+For a flow $x$ and positive weights $w$, define
+\begin{align}
+ q_i&=d_i^2 w_i^{-a},\quad L=A\tr D_q A+\zeta I,\quad \zeta=K^{-16}, \nonumber\\
+ R_i&=a_i\tr L^{-1}a_i,\quad \rho_i=\log R_i,\quad
+ \sigma_i=q_i R_i,\quad \tau_i=\nu+\sigma_i. \label{res}
+\end{align}
+We write $\tau=\tau(x,w)$ for this update target. At a fixed point $w=\tau(x,w)$, $w$ is the regularized Lewis weight vector for this grounded construction. We distinguish the current $w$ from its target even at the exact center for $w$. Throughout we use $U$ and $\Pi$ from Section~\ref{prelim} with these conductances $q$ and $\beta=\zeta$.
+\end{definition}
+
+Here $q_i=d_i^2w_i^{1-2/p}$, as in the regularized Lewis weights of~\cite[Definitions~4.4--4.6]{bll}. In their notation the original rows are scaled by $D_w^{1/2-1/p}\Phi''(x)^{-1/2}$. We append fixed ground rows and cap the additive shift at one when $m<n$. The electrical correction of the demands uses $H$ whereas the computation of the weights uses $L$. In the resistance notation of~\cite[Section~3.1]{bsw} the original edges in $H$ have diagonal resistance matrix $R_x=D_w\Phi''(x)$, and those in $L$ have diagonal resistance matrix $D_q^{-1}$. The scalar $R_i$ is the effective resistance between the endpoints of edge $i$ in the whole grounded network for $L$. Lemma~\ref{local} compares the leverage scores of the two systems.
+
+\paragraph{Updating the Weights}
+For a fixed matrix, Cohen and Peng~\cite[Section~3]{cp} iterate an approximate leverage score map. The regularized update of~\cite[Lemma~5.3]{bll}, used in~\cite[Eq.~(14)]{bsw}, has the form $w^+=w^{1-p/2}\widehat\tau^{p/2}$. We replace $p/2$ by a smaller step size $\gamma$ and take one such step per center. The row scaling now depends on the weights through the flow. We analyze this dependence in Section~\ref{damping}.
+
+Start at $t_0=0$ with $\ell^{(0)},\widehat\rho^{(0)}$ as below. Set $t_1=K^{-30}$ and $t_{j+1}=(1+\theta)t_j$ for $j\ge1$, stopping at the first $t_j\ge K^4$. There are $T=O(\sqrt n\,\xi^{-22}\log K)$ steps. At step $j$, compute the center \eqref{cen}, then estimate $\rho^{(j)}$ by the interval construction in Section~\ref{interval}. Update
+\begin{equation}
+ \ell^{(j+1)}=(1-\gamma)\ell^{(j)}+\gamma\log(\nu\one+q^{(j)}\exp(\widehat\rho^{(j)}))+\omega^{(j)},
+ \qquad \norm{\omega^{(j)}}_\infty\le\kappa. \label{update}
+\end{equation}
+The error $\omega^{(j)}$ accounts for truncation and numerical error. In the analysis $x^{(j)},y^{(j)},q^{(j)},\rho^{(j)}$ always refer to the exact center for the actual $\ell^{(j)}$. Numerical errors in estimating log resistances are included in $\widehat\rho^{(j)}$. In particular, we never have to store an edge vector. When computing the next center we first fix all weights via the preceding transcript. We keep them fixed throughout the Newton iterations, querying them on demand.
+
+\begin{algorithm}[t]
+\caption{One iteration of the IPM. Edge vectors are given in implicit representation.}\label{stepalgo}
+\begin{algorithmic}[1]
+\Procedure{ShortStep}{$j,\ell^{(j)},t_j,\widetilde y^{(j-1)}$}
+\State $y\gets (t_j/t_{j-1})\widetilde y^{(j-1)}$ if $j>1$, and $y\gets 0$ otherwise
+\For{$O(\log K)$ iterations}
+\State Query $x_i=\psi_i((a_i\tr y-t_jc_i)/w_i^{(j)})$ on reading edge $i$, where $w^{(j)}=\exp\ell^{(j)}$
+\State Compute $\nabla F_{t_j}(y)=A\tr x-b+y/(Mt_j)$ and solve $H\Delta y=\nabla F_{t_j}(y)$ to high accuracy
+\State $y\gets y-\Delta y$
+\EndFor
+\State Store $\widetilde y^{(j)}\gets y$ and form the current endpoint using the $j$-transcript
+\State Construct $\widehat\rho^{(j)}$ using \proc{EstimateResistance} (Algorithm~\ref{pairalgo})
+\State Append $(t_j,\widetilde y^{(j)},\widehat\rho^{(j)})$ to the transcript and discard expired records
+\State \Return the implicit representation of $\ell^{(j+1)}$ given by~\eqref{update}
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+Algorithm~\ref{stepalgo} performs steps $1$ through $T-1$. At $T$ we stop after computing the potentials. At time zero we will arrange that $\ell^{(1)}=\ell^{(0)}$. We use the initialization in Section~\ref{init} only through this equality, the update~\eqref{update} at zero and the bounds $\norm{\ell^{(0)}-\log\tau^{(0)}}_\infty=O(\delta)$ and $\norm{\widehat\rho^{(0)}-\rho^{(0)}}_\infty=O(\delta)$.
+
+\subsection{Bounding the Change in the Flow}\label{motion}
+
+Write $\mathcal E^{(j)}=\widehat\rho^{(j)}-\rho^{(j)}$ and $h^{(j)}=\ell^{(j+1)}-\ell^{(j)}$. We will prove
+\begin{equation}
+ \norm{h^{(j)}}_{w^{(j)}}\le \vt,\qquad \norm{h^{(j)}}_\infty\le \vin. \label{inv}
+\end{equation}
+We require the following two properties of the resistance estimator, only up to the current time $j$ and assuming \eqref{inv} through $j-1$:
+\begin{equation}
+ \norm{\mathcal E^{(j)}}_\infty=O(\delta\log(2T)),\qquad
+ \norm{\mathcal E^{(j)}-\mathcal E^{(j-1)}}_{\sigma^{(j)}}=O(\delta \vt\log(2T)) + O(\sqrt m\,\kappa).
+ \label{err}
+\end{equation}
+In particular the second bound uses $\sigma^{(j)}$, without the regularizer $\nu$.
+
+
+\begin{lemma}[Change in the Weights]\label{change}
+Suppose the initialization satisfies the above conditions and the estimates satisfy~\eqref{err} whenever~\eqref{inv} holds for all earlier steps. Then~\eqref{inv} holds for $0\le j<T$, and $\norm{\ell^{(j)}-\log\tau^{(j)}}_\infty=O(\xi^8)$ for $0\le j\le T$.
+\end{lemma}
+
+We first bound the change in the flow and the conductances in terms of the change in the weights. We then use this bound to control the next change in the weights. In the following calculations we write $\dot x/d$ for the vector with entries $\dot x_i/d_i$.
+
+\paragraph{Differentiating the Center}
+For a transition with positive starting parameter, join the two centers by linear interpolation of $\ell$ and $\log t$ on $[0,1]$, and use a dot for the derivative. Write $h=\dot \ell$, $\vartheta=\dot{\log t}$, $g=d\phi'(x)$,
+\[
+ Z=D_{d/\sqrt w} A,\quad P=Z H^{-1}Z\tr,\quad
+ \mathcal P=D_w^{-1/2}P D_w^{1/2}.
+\]
+Differentiating \eqref{cen}, with $\dot y-\vartheta y$ as the unknown, gives
+\begin{equation}
+ \dot x/d=(I-\mathcal P)D_g(\vartheta\one-h),\qquad
+ \dot{\log q}=2D_{d'}(\dot x/d)-a h. \label{der}
+\end{equation}
+To see this, differentiate $w\phi'(x)=Ay-tc$ and subtract $\vartheta$ times the same equation. We get
+\[
+ \dot x/d=D_g(\vartheta\one-h)+D_{d/w}A(\dot y-\vartheta y).
+\]
+Differentiating the demand equation gives $A\tr\dot x+\alpha(\dot y-\vartheta y)=0$ since $\dot\alpha=-\vartheta\alpha$. Substituting for $\dot x$ gives $H(\dot y-\vartheta y)=-A\tr D_d D_g(\vartheta\one-h)$, proving the first identity in~\eqref{der}. The second follows from the definition of $q$. Observe that $H=Z\tr Z+\alpha I$, so $0\preceq P\preceq I$.
+
+\begin{lemma}\label{local}
+If $w$ at the start of a transition agrees with $\tau$ to $O(\xi^8)$ in log sup norm and \eqref{inv} holds for that transition, then throughout it
+\[
+ \norm{\log w-\log\tau}_\infty=O(\xi^8),\qquad
+ \norm{\dot x/d}_w+\norm{\dot{\log q}}_w=O(\vt),\qquad
+ \norm{\dot x/d}_\infty+\norm{\dot{\log q}}_\infty=O(\vin).
+\]
+\end{lemma}
+\begin{proof}
+Until the log discrepancy reaches $1/2$, $\sum w_i=O(n)$ and $w_i\in[\nu/2,4]$. Since $w_i^{a-1}$ is bounded above and below by constants and $\alpha\ge\zeta$, $P_{ii}\le O(\sigma_i)\le O(w_i)$. Thus
+\[
+ \norm{\mathcal P z}_\infty\le \max_i\sqrt{P_{ii}/w_i}\norm z_w=O(\norm z_w).
+\]
+The operator $I-\mathcal P$ has norm at most one in the $w$ norm, by conjugating by $D_w^{1/2}$. The weights along the interpolation differ from the starting weights by at most a factor $\exp(\vin)$. Since $|g_i|\le1$, we obtain
+\[
+ \norm{D_g(\vartheta\one-h)}_w\le |\vartheta|\sqrt{\textstyle\sum_i w_i}+\norm h_w
+ \le O(\xi^{22}+\vt),\qquad
+ \norm{D_g(\vartheta\one-h)}_\infty\le |\vartheta|+\vin.
+\]
+Using~\eqref{der} and $|d'_i|\le1$ gives both motion bounds. If the change in $\log q$ is at most $\epsilon$ in sup norm, then the two Laplacians and their inverses are $\epsilon$-approximations of each other. Thus $\log R$ changes by at most $\epsilon$ and $\log\tau$ by at most $2\epsilon$. This bounds the change of the log discrepancy by $O(\vin)$, so it cannot reach $1/2$ and stays $O(\xi^8)$.
+
+For the first transition, $t_0=0$ and $h^{(0)}=0$. At $t_1$ we have $\norm y_2=Mt_1\norm{A\tr x-b}_2\le K^{-17}$. Consequently the arguments of the inverse barrier derivatives are at most $K^{-15}$ in absolute value. Since $\psi_i'\le u_i^2$ and $d_i(u_i/2)=u_i/\sqrt8$, the relative changes from the midpoint are at most $K^{-14}$. On this first interval we can interpolate $x$ linearly and compute $q$ from $x$ and the fixed weights. This gives both motion bounds directly.
+\end{proof}
+
+\subsection{Bounding the Change in the Weights}\label{damping}
+
+We would like to compare two consecutive updates~\eqref{update}. In doing so we first keep the error in the estimates of log resistances fixed. The estimated resistances themselves still change with the underlying graph.
+
+For any fixed vector $\mathcal E'$ of sup norm $O(\xi^{11})$, set
+\[
+ G(\ell,t;\mathcal E')=(1-\gamma)\ell+\gamma\log(\nu\one+\sigma(\ell,t)\exp \mathcal E').
+\]
+We use the projection calculus of Lee and Sidford~\cite[Lemmas~47 and~49]{ls19} and the notation $\Sigma,\Lambda$ of~\cite[Definition~4.17]{bll}. For the projection $\Pi$ of Definition~\ref{lewis} write $\Pi_{EE}$ for its restriction to the original edges. Set
+\[
+ \Sigma=\diag(\sigma),\qquad \Lambda=\Sigma-\Pi_{EE}^{\circ 2},
+\]
+where the square is entrywise. Differentiating $q_i a_i\tr L^{-1}a_i$ in $\log q_k$ gives
+\[
+ \frac{\partial\sigma_i}{\partial\log q_k}
+ =\mathbf1_{i=k}\sigma_i-q_iq_k(a_i\tr L^{-1}a_k)^2
+ =\mathbf1_{i=k}\sigma_i-\Pi_{ik}^2 .
+\]
+The factor of two in~\cite[Lemma~49]{ls19} cancels because the row multiplier is $\sqrt{q_i}$. Thus the derivative of $\log(\nu\one+\sigma\exp\mathcal E')$ in $\log q$ is
+\[
+ B'=D_{w'}^{-1}\Lambda,\qquad
+ w'=\sigma+\nu\exp(-\mathcal E').
+\]
+In the $w'$ norm, $B'$ is self-adjoint and $0\preceq B'\preceq I$. Indeed, the squared projection block is positive semidefinite by the Schur product theorem. Its entries are nonnegative and its row sums are at most $\sigma_i$ by $\Pi^2=\Pi$. Hence $D_\sigma-\Pi_{EE}^{\circ2}$ is diagonally dominant with nonnegative diagonal. By Lemma~\ref{local}, $w'/w=\exp(O(\xi^8))$ entrywise.
+
+\begin{lemma}\label{contract}
+Holding $t$ and $\mathcal E'$ fixed, the derivative $J=\partial_\ell G$ satisfies
+\[
+ \norm{Jh}_w\le(1-\gamma\xi/4)\norm h_w,\qquad
+ \norm{Jh}_\infty\le(1-\gamma\xi)\norm h_\infty+O(\gamma)\norm h_w.
+\]
+The additional derivative due to changing $\log t$ has both norms $O(\gamma |\vartheta|\sqrt n)$.
+\end{lemma}
+\begin{proof}
+By \eqref{der},
+\[
+ J=(1-\gamma)I+\gamma B'(2C-aI),\qquad
+ C=-D_{d'}(I-\mathcal P)D_g .
+\]
+We have $\norm C_{w\to w}\le1$ and $\norm C_{w'\to w'}\le1+O(\xi^8)$. For a unit vector $h$ in the latter metric, with $z=\norm{B'h}_{w'}$,
+\[
+ \langle h,B'(2C-aI)h\rangle_{w'}
+ \le 2(1+O(\xi^8))z-a z^2
+ \le (1+O(\xi^8))/a .
+\]
+Here $\langle h,B'h\rangle_{w'}\ge z^2$. Expanding the squared norm of $Jh$ gives at most $1-2\gamma(1-(1+O(\xi^8))/a)+O(\gamma^2)$. Since $a=1+\xi$ and $\gamma=\xi^2$, converting back to $w$ proves the first estimate.
+
+For the sup norm, separate $C=D_{-d'g}+D_{d'}\mathcal P D_g$ and $B'=D_{\sigma/w'}-D_{1/w'}\Pi_{EE}^{\circ2}$. In each expression the second term maps the $w$ norm to the sup norm with constant bound. For the squared projection term use
+\[
+ \sum_k\Pi_{ik}^2\le\sigma_i,\qquad
+ \Pi_{ik}^2\le\sigma_i\sigma_k,\qquad
+ \sum_k\Pi_{ik}^2 |z_k|\le \sigma_i\Big(\sum_k\sigma_k z_k^2\Big)^{1/2}.
+\]
+The purely diagonal part of $J$ has entries
+$1-\gamma+\gamma(\sigma_i/w_i')(-2d'_ig_i-a)$ in $[0,1-\gamma\xi]$. All other terms contribute $O(\gamma)\norm h_w$. The $\vartheta$ term follows from \eqref{der} and the same operator bounds.
+\end{proof}
+
+\begin{proof}[Proof of Lemma~\ref{change}]
+The initialization gives $h^{(0)}=0$ and $w^{(0)}/\tau^{(0)}=\exp(O(\delta))$. At each prior endpoint $k$ the update itself implies
+\[
+ \norm{\ell^{(k)}-\log\tau^{(k)}}_\infty
+ \le(\norm{h^{(k)}}_\infty+\kappa)/\gamma+\norm{\mathcal E^{(k)}}_\infty=O(\xi^8).
+\]
+Thus Lemma~\ref{local} applies from $j-1$ to $j$ before computing $h^{(j)}$. To bound this increment subtract successive updates, giving
+\begin{align*}
+ h^{(j)}={}&G(\ell^{(j)},t_j;\mathcal E^{(j-1)})-G(\ell^{(j-1)},t_{j-1};\mathcal E^{(j-1)})\\
+ &+G(\ell^{(j)},t_j;\mathcal E^{(j)})-G(\ell^{(j)},t_j;\mathcal E^{(j-1)})+\omega^{(j)}-\omega^{(j-1)}.
+\end{align*}
+The first line is the change estimated in Lemma~\ref{contract}, since $\norm{\mathcal E^{(j-1)}}_\infty=O(\delta\log(2T))=O(\xi^{13})$. The change due to the error in the second line is bounded coordinatewise by $O(\gamma)(\sigma^{(j)}/\tau^{(j)})|\mathcal E^{(j)}-\mathcal E^{(j-1)}|$. Its $w^{(j)}$ norm is therefore at most $O(\gamma)\norm{\mathcal E^{(j)}-\mathcal E^{(j-1)}}_{\sigma^{(j)}}$, as $w^{(j)}=O(\tau^{(j)})$ and $\sigma^{(j)}\le\tau^{(j)}$. Integrating Lemma~\ref{contract} and paying $\exp(O(\vin))$ for changes of metric yields
+\begin{align*}
+ \norm{h^{(j)}}_{w^{(j)}}&\le (1-\gamma\xi/5)\vt+
+ O(\gamma)(\xi^{22}+\delta \vt\log(2T))+O(\sqrt m\,\kappa),\\
+ \norm{h^{(j)}}_\infty&\le (1-\gamma\xi)\vin+
+ O(\gamma)(\vt+\xi^{22}+\delta\log(2T))+O(\kappa).
+\end{align*}
+The first transition uses the midpoint estimate of Lemma~\ref{local} in place of the integral, contributing $O(\gamma\sqrt m K^{-14})$ to either bound. Since $\log(2T)=O(1/\xi)$, we have
+\[
+ \xi^{22}+\delta \vt\log(2T)=O(\xi^{22})=o(\xi \vt),\qquad
+ \vt+\xi^{22}+\delta\log(2T)=O(\xi^{13})=o(\xi \vin).
+\]
+The inverse powers of $K$ are negligible compared with both margins. Taking $K_0$ sufficiently large proves the induction. Applying Lemma~\ref{local} to the last transition also gives the claimed estimate at $T$.
+\end{proof}
+
+\subsection{Implicit Representation of the Weights and the Flow}\label{replay}
+
+The proof above analyzes the IPM assuming we have access to the weights in~\eqref{update}. We next show how to implement the update without storing the weights explicitly. Let $J$ be a sufficiently large integer of order $(\gamma\xi)^{-1}\log(K/\kappa)$.
+
+\begin{definition}[Transcript]\label{transcript}
+As in~\cite[Section~4]{bsw}, a transcript stores data from which we can replay the updates on one edge. The $j$-transcript contains the implicit representation of $\ell^{(0)}$ from initialization and the records
+\[
+ (t_s,\widetilde y^{(s)},\widehat\rho^{(s)}),\qquad \max(0,j-J)\le s<j.
+\]
+Here $\widetilde y^{(s)}$ is the computed approximation of $y^{(s)}$ and each $\widehat\rho^{(s)}$ is stored in implicit representation. An endpoint at time $j$ consists of the $j$-transcript and $(t_j,\widetilde y^{(j)})$.
+\end{definition}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[>=Stealth,every node/.style={font=\small},box/.style={draw,rounded corners=1pt,inner sep=6pt}]
+\node[box] (old) at (0,0) {$j$-transcript};
+\node[draw,circle] (l) at (2.4,0) {$\ell^{(j)}$};
+\node[draw,circle] (y) at (4.5,1) {$y^{(j)}$};
+\node[draw,circle] (x) at (6.4,0) {$x^{(j)}$};
+\node[draw,circle] (q) at (8,0) {$q^{(j)}$};
+\node[draw,circle] (rho) at (9.9,0) {$\widehat\rho^{(j)}$};
+\node[box] (past) at (8,-1.3) {Earlier endpoints};
+\node[box] (new) at (12.6,1) {$(j+1)$-transcript};
+\draw[->] (old)--(l);
+\draw[->] (l)--(y);
+\draw[->] (l)--(x);
+\draw[->] (y)--(x);
+\draw[->] (x)--(q);
+\draw[->] (q)--(rho);
+\draw[->] (past)-|(rho);
+\draw[->] (rho)--(new);
+\draw[->] (y)--(new);
+\draw[->] (l) to[bend right=32] (q);
+\end{tikzpicture}
+\caption{Order of computation. An arrow indicates that the object at its head uses the object at its tail. The new transcript also copies the last $J-1$ records of the previous transcript when available.}\label{dependencies}
+\end{figure}
+
+Figure~\ref{dependencies} shows the order of computation. Given edge $i$, start with $\ell_i^{(0)}$ if $j\le J$, and zero otherwise. For every record in order, use~\eqref{query} to compute the flow from the running log weight and the two stored potentials. Compute the conductance using~\eqref{res}, query the stored estimate on $i$ and apply~\eqref{update} to this one coordinate. At step zero just copy the initial value. The last scalar is by definition $\ell_i^{(j)}$. We always round deterministically when repeating the same query.
+
+\begin{lemma}\label{forget}
+Given the $j$-transcript, the above query procedure implements~\eqref{update} to error $\kappa$ per coordinate between consecutive transcripts, provided the potentials and individual scalar computations have sufficiently small inverse polynomial error.
+\end{lemma}
+\begin{proof}
+For fixed stored $t_j,\widetilde y^{(j)},\widehat\rho^{(j)}$ and a single edge, view the right side of \eqref{update} without $\omega^{(j)}$ as a function of its scalar log weight $\ell$. Its derivative is
+\[
+ 1-\gamma+\gamma\frac{q_i\exp(\widehat\rho^{(j)}_i)}{\nu+q_i\exp(\widehat\rho^{(j)}_i)}
+ \left(-2d'_i d_i\phi_i'-a\right)
+ \in[0,1-\gamma\xi].
+\]
+Indeed, holding the potentials fixed gives $\partial x_i/\partial\ell_i=-d_i^2\phi_i'(x_i)$, and $0\le-d_i'd_i\phi_i'\le1$. The derivative bound holds even when the initial guess for the weight is very inaccurate.
+
+Clip the intermediate log weights to $[-10\log K,10\log K]$. Compare the query at $j+1$ with one extra update applied to the query at $j$. If an old record has been dropped, these two computations start the common suffix of $J$ steps with log weights differing by at most $20\log K$. The final difference in exact arithmetic is at most
+\[
+ 20\log K\,(1-\gamma\xi)^J\le\kappa/4.
+\]
+Here clipping is nonexpansive. If the first record is retained, the two computations agree up to the final update. In either case use a precision giving at most $\kappa/(10J)$ error per scalar evaluation and the same bound for using stored potentials in place of exact potentials. Summing over the two computations still gives error less than $\kappa$. We justify this precision in Appendix~\ref{precision}.
+\end{proof}
+
+In particular, when a query starts in the middle of the transcript, its intermediate values need not equal the weights used by the algorithm at those times. Only its final value is used. To see why this is sufficient, suppose the first update that would clip its final value occurs at time $j$. Compare with the previous window using the uncut final step. The resulting value satisfies~\eqref{update}, so Lemma~\ref{change} through that step places it strictly inside the clipping interval, a contradiction.
+
+\subsection{Constructing the Vertex Potentials}\label{implementation}
+
+The following Newton argument uses local control of curvature for a dual barrier with a quadratic term, as in~\cite[Lemma~26 and Appendix~C.3]{lly}. Here $w_i$ can be much smaller than one, so we use the bound on $P_{ii}/w_i$ from Lemma~\ref{local} to control every edge. We still have to show that a polylogarithmic number of passes suffices to compute the potentials in each iteration. We first show that the scaled old potentials are a good starting point for the next iteration.
+
+\begin{lemma}\label{newton}
+Assume the bounds of Lemma~\ref{change} through step $j-1$. Given the $j$-transcript, we can compute $y^{(j)}$ to any prescribed inverse polynomial accuracy in $\Ot(n)$ space and $\Ot(1)$ passes w.h.p., provided the same accuracy with sufficiently many guard bits is used for the previous potential vector.
+\end{lemma}
+\begin{proof}
+Use $(t_j/t_{j-1})y^{(j-1)}$ as a starting point for $j\ge2$ and zero for $j=1$. Along the interpolated center, $\norm{\dot y-\vartheta y}_{H}=O(\vt)$ by the derivation of~\eqref{der} and $\norm{ZH^{-1/2}}\le1$, with $\norm z_H^2=z\tr Hz$. The matrices $H$ along this transition are within factors $\exp(O(\vin))$ of one another because $|\dot{\log d_i}|\le|\dot x_i/d_i|$. Integrating $\dd(y/t)$ gives initial distance $O(\vt)$ from the new center in its $H$ norm. For $j=1$ the same conclusion follows from $\alpha=K^{20}$, $\norm{A\tr x-b}_2\le K^3$, and $\norm{A\tr D_{d^2/w}A}\le K^5$.
+In detail, $\dd(y/t)/\dd s'$ along the interpolation with time coordinate $s'$ is $(\dot y-\vartheta y)/t$. Multiplying its integral by $t_j$ changes the norm bound by only a constant factor as $t_j/t\le \exp(2\theta)$. An inverse polynomial error in the previous potentials small enough to give $o(\vt)$ error in this norm suffices, independently of the accuracy requested for the new potentials.
+
+For clarity, at fixed $t,w$ let $y_*$ be the center and $H_*=H(y_*)$. If $\norm{y-y_*}_{H_*}\le r_0$ for a sufficiently small absolute $r_0$, the change in each inverse-barrier argument, multiplied by $d_i(x_{*,i})$, is at most $\sqrt{P_{ii}/w_i}\,r_0=O(r_0)$ by Lemma~\ref{local}. The scalar bound $|(\,1/\sqrt{\psi_i'}\,)'|\le1$ therefore gives $H(y')=\exp(\pm O(r_0))H_*$ in PSD order along this segment. Recall $\nabla F_t(y)=A\tr x(y)-b+\alpha y$. Compute a step $-z$ with
+\[
+ \norm{z-H(y)^{-1}\nabla F_t(y)}_{H(y)}\le \tfrac1{10}\norm{\nabla F_t(y)}_{H(y)^{-1}}+\kappa'
+\]
+for a sufficiently small inverse power $\kappa'$ of $K$. Writing $d_y=y-y_*$, we have
+\[
+ \nabla F_t(y)=\int_0^1 H(y_*+\lambda d_y)d_y\,\dd\lambda,\qquad
+ \norm{d_y-H(y)^{-1}\nabla F_t(y)}_{H_*}\le O(r_0)\norm{d_y}_{H_*}.
+\]
+The latter follows by conjugating the integral by $H(y)^{-1/2}$ and using the matrix comparisons above. Converting the solve error to the $H_*$ norm adds at most
+$(1/10+O(r_0))\norm{d_y}_{H_*}+2\kappa'$. Choose $r_0$ small enough to obtain a contraction by $1/2$ up to additive $2\kappa'$. Since $H_*\succeq K^{-16}I$, $O(\log K)$ steps suffice for any desired inverse polynomial Euclidean error with sufficiently small $\kappa'$.
+
+One pass accumulates the demand error $\nabla F_t(y)$ on the vertices. The same edge query computes $d_i^2/w_i$ when needed by Lemma~\ref{solve}. The required magnitude bounds are given in Appendix~\ref{precision}. Each correction therefore uses $\Ot(1)$ passes and $\Ot(n)$ space.
+\end{proof}
+
+\section{Estimating Changes in Effective Resistances}\label{interval}
+
+We now construct the estimate $\widehat\rho^{(j)}$ used in Algorithm~\ref{stepalgo}. Recall that $\mathcal E^{(j)}=\widehat\rho^{(j)}-\rho^{(j)}$. The following lemma gives exactly the hypothesis we used in Lemma~\ref{change}.
+
+\begin{lemma}\label{resistance}
+Suppose~\eqref{inv} holds through $h^{(j-1)}$ and all previous estimates satisfy~\eqref{err}, with the initialization of Lemma~\ref{start}. Given the current endpoint and the saved endpoints described below, we can construct an implicit representation of $\widehat\rho^{(j)}$ satisfying~\eqref{err} w.h.p.\ in $\Ot(n)$ space and $\Ot(1)$ passes. This includes the space needed to keep the endpoints for future iterations.
+\end{lemma}
+
+\subsection{Sketching Two Electrical Flows}
+
+The single-endpoint sketch is the effective resistance embedding of Spielman and Srivastava~\cite[Theorem~2]{ss}. At any endpoint define unit vectors $z_i=U L^{-1}a_i/\sqrt{R_i}$. A sketch with independent random signs scaled by the inverse square root of its row count stores
+\[
+ Y=S U L^{-1},\qquad
+ \log\norm{Ya_i}_2^2=\rho_i+\log\norm{S z_i}_2^2 .
+\]
+The difference sketch uses the same random map at two times, as in the leverage score comparison of~\cite[Section~7]{blss}. Here we need an additive error estimate for the difference of the \emph{logs} of the squared norms. For any completed interval $I=[b,c]$ draw a fresh $S$ shared by the two endpoints and store their two $Y$ matrices. Take $O(\delta^{-2}\log K)$ rows. For each edge, the sketch is a $(1\pm\delta)$ squared-norm embedding of the span of its two endpoint vectors, with high probability simultaneously. This follows from the random-sign Johnson--Lindenstrauss bound~\cite[Theorem~1.1]{ach} applied to an orthonormal basis of the span and its normalized pairwise sums and differences, with a smaller constant tolerance. A union bound suffices. In particular the estimate $D_I$ obtained by subtracting the two sketched log resistances satisfies
+\begin{equation}
+ D_I=\rho^{(c)}-\rho^{(b)}+\epsilon_I,\qquad
+ |\epsilon_{I,i}|\le O(\delta)\norm{z_i(c)-z_i(b)}_2+O(\kappa). \label{paired}
+\end{equation}
+Indeed, on this span the bilinear form $S\tr S-I$ has norm at most $\delta$. Evaluate it on the difference and sum of the two unit vectors, then use the Lipschitz bound for the log near one. The additive term allows numerical error. The interval is sketched only after both endpoints are fixed, even when a shorter interval with the same starting point was previously sketched. Thus the conditional failure bounds apply to the adaptive process.
+
+More explicitly, conditional on the past we have at most $m$ subspaces of dimension at most two. Apply~\cite[Theorem~1.1]{ach} to the origin and the indicated unit vectors with squared-norm tolerance $\delta/4$. In an orthonormal basis, the diagonal entries of the restricted error matrix are at most $\delta/4$ in absolute value. Polarization gives the same bound for its off-diagonal entries. Thus the operator norm is at most $\delta/2$. We can pad the set of points to size polynomial in $K$ to make the failure probability $K^{-C_1}$ for any fixed $C_1$ using $O(\delta^{-2}\log K)$ rows.
+
+\begin{algorithm}[t]
+\caption{Constructing the implicit representation of the log resistances at time $j$.}\label{pairalgo}
+\begin{algorithmic}[1]
+\Procedure{EstimateResistance}{$j$}
+\For{each power of two $s\le j$ dividing $j$}
+\State Let $b=j-s$ and retrieve the saved endpoint at $b$
+\State In one pass form $U_b\tr S\tr$ and $U_j\tr S\tr$ using the same fresh signs for both
+\State Solve in $L_b,L_j$ to store $Y_b=SU_bL_b^{-1}$ and $Y_j=SU_jL_j^{-1}$ for this interval
+\State Represent $D_{[b,j],i}$ by $\log\norm{Y_j a_i}_2^2-\log\norm{Y_b a_i}_2^2$
+\EndFor
+\State Update the coefficients in~\eqref{dyadic} and discard intervals that have expired
+\State Save a copy of the current endpoint for each new interval starting at $j$
+\State \Return the representation~\eqref{dyadic} after cancellation of coefficients
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Measuring an Earlier Error in the Current Norm}
+
+The estimate in~\eqref{paired} holds for each edge individually. We will also need a bound on its weighted Euclidean norm at a later iteration $j$. Comparing the weights at the two endpoints multiplicatively could lose a factor exponential in the length of the interval. We instead compare the columns of the projection matrices, including the column at time $j$.
+
+
+\begin{lemma}\label{transport}
+Assume \eqref{inv} up to the transitions ending at time $j$. For each completed $I=[b,c]$ with $c\le j$,
+\[
+ \norm{\epsilon_I}_\infty=O(\delta),\qquad
+ \norm{\epsilon_I}_{\sigma^{(j)}}\le O(\delta \vt)(j-b)+O(\sqrt m\,\kappa).
+\]
+\end{lemma}
+\begin{proof}
+Use the interpolation of Lemma~\ref{local}. Write $u'=\dot{\log q}$ extended by zeros on the ground rows. Since $\dot U=D_{u'}U/2$, the projection derivative~\cite[Lemma~49]{ls19} applied to $\Pi=U(U\tr U)^{-1}U\tr$ gives
+\[
+ \dot\Pi=\tfrac12(I-\Pi)D_{u'}\Pi+\tfrac12\Pi D_{u'}(I-\Pi),
+ \qquad
+ \norm{\dot\Pi}_F\le\norm{D_{u'}\Pi}_F
+ =\Big(\sum_i\sigma_i(u'_i)^2\Big)^{1/2}=O(\vt).
+\]
+The equality uses $\Pi^2=\Pi$ and the last step uses $\sigma_i=O(w_i)$. For an edge row $i$, the column $\Pi\chi_i=\sqrt{\sigma_i}z_i$ has norm $\sqrt{\sigma_i}$. Thus for $s=b,c$, the reverse triangle inequality gives
+\[
+ \sqrt{\sigma_i^{(j)}}\,\norm{z_i(s)-z_i(j)}_2
+ \le 2\norm{(\Pi(s)-\Pi(j))\chi_i}_2 .
+\]
+Summing squares and integrating the Frobenius bound gives
+\[
+ \left(\sum_i \sigma_i^{(j)}\norm{z_i(c)-z_i(b)}_2^2\right)^{1/2}
+ \le 2\norm{\Pi(c)-\Pi(j)}_F+2\norm{\Pi(b)-\Pi(j)}_F
+ \le O(\vt)(j-b).
+\]
+Now apply \eqref{paired} and use that all $z_i$ have unit norm.
+\end{proof}
+
+\subsection{Combining the Intervals}
+
+The powers-of-two schedule for detecting leverage score changes in~\cite[Algorithm~7]{blss} compares a current matrix with several past matrices. Here we keep estimates for completed intervals as well. The coefficients below spread the cost of changing an estimate over subsequent iterations. Use aligned dyadic intervals $[b,c]=[k2^h,(k+1)2^h]$ in $[0,T]$. A leaf is a unit interval. For an internal interval define
+\[
+ \lambda_I(j)=\min(1,\max(0,(j-c)/|I|)),\qquad |I|=c-b .
+\]
+Define the estimator at integer time $j$ by
+\begin{equation}
+ \widehat\rho^{(j)}=\widehat\rho^{(0)}+
+ \sum_{i=1}^j D_{[i-1,i]}+
+ \sum_{\substack{I\ {\rm internal}\\ c\le j}}
+ \lambda_I(j)\big(D_I-D_{I_L}-D_{I_R}\big), \label{dyadic}
+\end{equation}
+where $I_L,I_R$ are its two halves. This formula is evaluated after canceling coefficients. Give each completed leaf coefficient one initially and each completed internal interval coefficient $\lambda_I(j)$, then subtract its parent's $\lambda$ from each coefficient, taking missing or unfinished parents to have $\lambda=0$. At any length $s$ an interval ending at $c$ has coefficient zero once $j\ge c+3s$, since its parent has then been completed and its coefficient has reached one. Thus only $O(\log(2T))$ sketches are live. Each scale also needs a constant number of endpoint snapshots to form its next pairs.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=.69cm,y=.56cm,>=Stealth]
+\draw[->] (0,0)--(17,0) node[right] {$j$};
+\foreach \p in {0,4,8,10,12,14,16}{\draw (\p,.10)--(\p,-.10) node[below] {\small $\p$};}
+\draw[thick,|-|] (0,1)--(3.95,1) node[midway,above] {$D_{[0,4]}$};
+\draw[thick,|-|] (4.05,1)--(8,1) node[midway,above] {$D_{[4,8]}$};
+\draw[thick,|-|] (0,2.6)--(8,2.6) node[midway,above] {$D_{[0,8]}$};
+\draw[dashed] (8,0)--(8,3.6);
+\draw[dashed] (16,0)--(16,3.6);
+\draw[thick] (8,1)--(16,3);
+\foreach \p/\q/\r in {8/1/0,10/1.5/{1/4},12/2/{1/2},14/2.5/{3/4},16/3/1}{\fill (\p,\q) circle (1.3pt) node[above left] {\small $\r$};}
+\node at (12.3,3.65) {$\lambda_{[0,8]}(j)$};
+\end{tikzpicture}
+\caption{Replacing two estimates by one. At time $12$ we have added half of $D_{[0,8]}-D_{[0,4]}-D_{[4,8]}$. The replacements at other scales proceed independently of this schedule.}\label{intervalfig}
+\end{figure}
+
+\begin{proof}[Proof of Lemma~\ref{resistance}]
+Replacing $D_I$ by exact differences telescopes to $\rho^{(j)}-\rho^{(0)}$. The sup error in \eqref{err} now follows by counting live coefficients. In the change from $j-1$ to $j$, the new leaf contributes its error, and at each internal scale at most one $\lambda_I$ changes, by $1/|I|$. For an interval whose coefficient is ramping, $j-b\le2|I|$. Lemma~\ref{transport} bounds its error and both child errors in the \emph{current} $\sigma^{(j)}$ norm by $O(\delta \vt|I|)+O(\sqrt m\,\kappa)$. Summing after division by $|I|$ proves the second bound in \eqref{err}. This argument is conditional only on previous motion, as required in the induction.
+
+To form $Y$ for an interval, one scan accumulates both sets of right-hand sides $U\tr S\tr$, drawing the common signs as the rows arrive, including the ground rows. Solve in both endpoint Laplacians using these stored right-hand sides. The signs themselves can then be discarded. This costs $\mathrm{polylog}(K)$ scans and $n\,\mathrm{polylog}(K)$ bits. The same procedure with one endpoint suffices at initialization.
+
+At time zero we save the initial endpoint. At each scale we need only the left endpoint of the unfinished interval for that scale. For example we use the same initial endpoint at times $1,2,4,8,\ldots$, each time with fresh random signs. Each record in Definition~\ref{transcript} stores numerical sketch matrices and coefficients. It has no references to the endpoints used in constructing those matrices. Thus a copy of a transcript contains $J$ records with $O(\log(2T))$ pairs of $\Ot(n)$-size matrices per record. Keeping such a copy for each unfinished interval uses $\Ot(n)$ space in total. At most $O(\log(2T))$ intervals finish in any iteration. By Lemma~\ref{solve} this gives the claimed number of passes.
+\end{proof}
+
+\section{Initial Flow and Complete Algorithm}\label{end}
+
+So far we have shown how to advance the IPM given a representation of the previous iterates. To complete the algorithm, we first show how to change the edge costs to obtain a unique optimum. We then construct the initial transcript, prove that the last flow is close enough to this optimum to allow rounding, and put the steps together.
+
+\subsection{Making the Minimum-Cost Flow Unique}\label{isolation}
+
+We prove Theorem~\ref{isolate}. Throughout this subsection $c$ denotes the original costs. Let $\mathcal F$ be the polytope of feasible flows and assume it is nonempty. Here cycles in the underlying undirected multigraph include loops and pairs of parallel edges. We may include self-loops in the isolation argument, even though we handle them separately in the algorithm. We recall the flow integrality argument (see also~\cite[Theorem~3.11]{ds}). Every vertex of $\mathcal F$ is integral. Indeed, if a feasible flow has a fractional edge, the subgraph of fractional edges has no vertex of degree one since the demands are integral, counting a loop twice toward the degree. The fractional edges therefore contain an undirected cycle. Sending a sufficiently small amount of flow around this cycle in either direction shows that the flow is not a vertex of $\mathcal F$.
+
+Let $N=n+m+2$ and let $Q$ be a power of two with $Q\ge N^{14}W$ and $\log Q=O(\log(NW))$. Independently sample two vectors $r^0,s^0\in\{0,\ldots,Q-1\}^E$, each with $k$-wise independent uniform entries, where
+\[
+ k=\min\{m,2n\}.
+\]
+Put
+\begin{equation}\label{perturb}
+ H_0=1+mWQ,\qquad c'=H_0^2c+H_0r^0+s^0.
+\end{equation}
+On vertices of $\mathcal F$, both $(r^0)\tr x$ and $(s^0)\tr x$ are integers in $[0,H_0-1]$. Thus minimizing $(c')\tr x$ implements lexicographic minimization of the three objectives. For the analysis let $\mathcal F_0$ be the face minimizing $c\tr x$ on $\mathcal F$, $\mathcal F_1$ the face minimizing $(r^0)\tr x$ on $\mathcal F_0$, and $\mathcal F_2$ the face minimizing $(s^0)\tr x$ on $\mathcal F_1$. Each of these sets is a face of $\mathcal F$. We say an edge varies on a face if two flows in the face differ on this edge.
+
+\begin{lemma}\label{few}
+With probability at least $1-(m^2/Q)^n$, fewer than $2n$ edges vary on $\mathcal F_1$.
+\end{lemma}
+\begin{proof}
+We adapt the zero-circulation argument for the union of minimum-weight perfect matchings~\cite[Lemma~3.2]{fgt} to the varying edges of a capacitated flow face. Suppose that all edges in a set $S$ of size $2n$ vary on $\mathcal F_1$. Then there is a flow $x\in\mathcal F_1$ with $0<x_e<u_e$ simultaneously on all edges $e\in S$. To see this, take for each edge two flows witnessing that it varies, and average all $4n$ flows.
+
+Consider any undirected cycle in $S$. We can send a sufficiently small amount of flow around it in either direction from $x$. Both resulting flows belong to $\mathcal F_1$, as they are feasible and their midpoint $x$ belongs to this face. Thus the signed sum of the costs $r^0_e$ on the cycle is zero. Now take any spanning forest of the graph on $S$. Once we fix the costs on the forest, the cost on every remaining edge of $S$ is determined by its cycle with the forest. Equivalently, the costs on $S$ are differences of vertex potentials.
+
+For a fixed $S$, the forest has at most $n-1$ edges and $r^0_S$ is uniform on a grid of size $Q^{2n}$. At most $Q^n$ of these assignments satisfy the cycle conditions. A union bound over at most $m^{2n}$ sets proves the lemma. If $m<2n$ there is nothing to show.
+\end{proof}
+
+\begin{lemma}\label{second}
+Conditional on any first perturbation for which fewer than $2n$ edges vary on $\mathcal F_1$, the probability that $\mathcal F_2$ contains two distinct flows is at most $mW/Q$.
+\end{lemma}
+\begin{proof}
+We apply the integer-coefficient isolation argument of~\cite[Lemma~4]{ks} (see also~\cite[Lemma~3.12]{ds}) to the varying coordinates, keeping the failure probability explicit. Let $S$ be the edges varying on $\mathcal F_1$. The contribution of edges outside $S$ to $(s^0)\tr x$ is the same for all $x\in\mathcal F_1$, so we can drop these terms without conditioning on their costs. This leaves us with mutually independent uniform costs on $S$.
+
+Fix $e\in S$ and expose just the costs on $S\setminus\{e\}$. For every value $a$ attained by $x_e$ at a vertex of $\mathcal F_1$, let $L_a$ be the minimum cost on $S\setminus\{e\}$ among such vertices. As a function of $s^0_e$ the minimum cost on $S$ is
+\[
+ \min_a\ \{L_a+a s^0_e\}.
+\]
+The minimizing slope can only decrease with $s^0_e$. Since the slopes are integers between zero and $W$, at most $W$ values of $s^0_e$ allow two different slopes to minimize. Thus the probability that two minimizing vertices differ on $e$ is at most $W/Q$. Any face containing two distinct points contains distinct vertices. Taking a union bound over $S$ proves the claim.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{isolate}]
+By Lemmas~\ref{few} and~\ref{second}, except with probability at most $(m^2/Q)^n+mW/Q\le N^{-10}$, the face $\mathcal F_2$ consists of a single integral flow. By~\eqref{perturb} this flow is the unique minimizer for $c'$ and also minimizes $c\tr x$. The algorithm only evaluates~\eqref{perturb} on the edge it is reading. It never constructs any of the faces or their varying edge sets.
+
+For each perturbation use the standard polynomial family of $k$-wise independent functions of Joffe and Wegman--Carter~\cite{joffe,wc} (see also~\cite[Lemma~1]{hash}). Choose a uniform random polynomial of degree less than $k$ over $\mathbb F_Q$. Evaluate it at distinct field elements corresponding to the identifiers in $[m]$ (or $[n^2]$ for simple graphs) and interpret the outputs as integers in $\{0,\ldots,Q-1\}$ via their binary representations. Polynomial interpolation gives the asserted independence. We store $2k$ field elements, and Horner's rule takes $O(k)$ field operations per query. Appendix~\ref{field} gives an explicit choice of the field.
+\end{proof}
+
+\subsection{Initial Flow and Initial Weights}\label{init}
+
+We henceforth write $c$ for the perturbed costs. Our initial flow is $x^{(0)}=u/2$, so both the flow and the barrier scales $d_i$ can be queried immediately. We explain how to set the initial weights. The difficulty here is that computing log weights with small entrywise error might already cause a large change in the weighted norm when we update them for the first time.
+
+\begin{lemma}\label{start}
+In $\Ot(n)$ space and $\Ot(1)$ passes we can construct implicit representations of $\ell^{(0)}$ and $\widehat\rho^{(0)}$ such that w.h.p.
+\[
+ \norm{\ell^{(0)}-\log\tau^{(0)}}_\infty=O(\delta),\quad
+ \norm{\widehat\rho^{(0)}-\rho^{(0)}}_\infty=O(\delta),\quad
+ \ell^{(1)}=\ell^{(0)}
+\]
+and~\eqref{update} holds at $j=0$.
+\end{lemma}
+\begin{proof}
+At the midpoint $d$ is fixed. We use the static refinement of~\cite[Lemma~5.3]{bll} with the damping in~\eqref{update} and fixed ground rows. The following argument gives the contraction directly in the log sup norm. Write $F(\ell)=\log(\nu\one+\sigma)$ for this point. The map $(1-\gamma)\ell+\gamma F(\ell)$ contracts the sup norm by $1-\gamma$. Indeed, for
+\[
+ U=\begin{bmatrix}D_{\sqrt q}A\\ \sqrt\zeta I\end{bmatrix},
+ \quad \Pi=U L^{-1}U\tr,\qquad
+ B=D_\tau^{-1}\Lambda
+\]
+we have $\dd F=B\,\dd\log q$ by differentiating $L^{-1}$. Here $\Lambda$ is the matrix defined in Section~\ref{damping}. The off-diagonal entries of $B$ are nonpositive, the diagonal is at most one, and row sums are nonnegative by $\Pi^2=\Pi$. Thus $(1-\gamma)I-\gamma aB$ is nonnegative with row sums at most $1-\gamma$.
+
+Iterate this map from zero for $O(\gamma^{-1}\log(K/\delta))$ rounds, using fresh log-resistance sketches with sup error $\delta$ in each round. The fixed point lies between $\log\nu$ and $\log(1+\nu)$, and the accumulated error is $O(\delta)$ by contraction. For the last iterate $\ell_*$ obtain a fresh estimate $\widetilde\rho_*$ and put
+\[
+ \ell^{(0)}=\log(\nu\one+q_*\exp\widetilde\rho_*),\qquad
+ \widehat\rho^{(0)}=\widetilde\rho_*+a(\ell^{(0)}-\ell_*).
+\]
+Then $q^{(0)}\exp\widehat\rho^{(0)}=q_*\exp\widetilde\rho_*$, so the unrounded update at time zero leaves $\ell^{(0)}$ unchanged. Also $\norm{\widehat\rho^{(0)}-\rho^{(0)}}_\infty=O(\delta)$. Indeed $\norm{\ell^{(0)}-\ell_*}_\infty=O(\delta)$ since $F$ is $2a$-Lipschitz in sup norm, and changing $\log q$ by $h$ changes $\rho$ by at most $\norm h_\infty$ by matrix comparison. The initialization can be replayed locally from its polylogarithmically many sketches. At finite precision take $\ell^{(0)}$ to be the rounded displayed value and define $\widehat\rho^{(0)}$ by the second formula with this $\ell^{(0)}$. The initial mismatch then has sup norm at most the rounding tolerance. One can copy $\ell^{(1)}=\ell^{(0)}$ exactly and absorb this mismatch into $\omega^{(0)}$. This alignment avoids paying a weighted error of order $\sqrt n\,\delta$ for the first increment.
+
+In every initialization round we form the one-endpoint sketch of Section~\ref{interval} with fresh signs after the current weights have been fixed. To query the last iterate, we start at log weight zero and apply all the initialization updates on the edge, using the stored sketch matrices. Rounding the scalar output of each round to within $\kappa$ adds $O(\kappa/\gamma)$ to the fixed point error by contraction. The number of rounds and the number of solves per round are polylogarithmic, giving the stated bounds.
+\end{proof}
+
+\subsection{Final Flow and Rounding}\label{round}
+
+Classical flow rounding starts with a feasible fractional flow and coordinates the choices on different edges~\cite{kp}. Here we want to round each edge independently. Following the isolation and proximity arguments of~\cite[Lemma~7.8]{bll} and~\cite[Lemmas~6.4--6.7]{bsw}, we bound the distance to the optimal flow. The path terms below account for the imbalance left by the quadratic penalty. Write $x^*$ for the unique minimum-cost flow for the perturbed costs, on the event that the instance is feasible and isolation succeeds.
+
+\begin{lemma}\label{near}
+Let $\bar x$ be a vector with $0\le\bar x\le u$, $\norm{A\tr\bar x-b}_2\le\epsilon$ and $c\tr(\bar x-x^*)\le\epsilon$. Then
+\[
+ \norm{\bar x-x^*}_\infty\le
+ \epsilon+\tfrac12\sqrt n\,\epsilon(1+n\norm c_\infty).
+\]
+\end{lemma}
+\begin{proof}
+We use the path and cycle decomposition of the difference of two flows (compare~\cite[Lemma~4]{lly}). Reverse the edges on which $\bar x_e-x_e^*<0$ and negate their costs. This gives a nonnegative flow with the same cost as the difference. Decompose it into simple paths from vertices with excess outflow to vertices with excess inflow, and simple directed cycles. We can obtain the paths by adding a new vertex with edges to balance all imbalances, decomposing the resulting circulation into simple cycles and deleting the new vertex. The sum of path multipliers is exactly $\norm{A\tr\bar x-b}_1/2\le\sqrt n\,\epsilon/2$.
+
+Every cycle used in the decomposition has cost at least one. Indeed, since the cycle agrees with the signs of $\bar x-x^*$, we can send a small positive amount of flow around the cycle starting from $x^*$ without violating a capacity constraint. A negative cycle would improve the optimum, as in cycle canceling~\cite{gold}, and a zero-cost cycle would contradict uniqueness. The costs are integers. Each path has cost at least $-n\norm c_\infty$. It follows that the sum of the cycle multipliers is at most $\epsilon+n\norm c_\infty\sqrt n\,\epsilon/2$. Each edge carries at most the sum of all multipliers, as claimed.
+\end{proof}
+
+\begin{lemma}\label{last}
+Suppose the bounds of Lemma~\ref{change} hold and the instance has a unique optimal flow. At the first $t_T\ge K^4$, rounding each computed flow value to the nearest integer gives $x^*$.
+\end{lemma}
+\begin{proof}
+Let $x,y$ denote the exact center for $\ell^{(T)},t_T$, and set $b'=A\tr x-b$. By~\eqref{cen} and feasibility of $x^*$,
+\begin{align*}
+ t_T c\tr(x-x^*)&= y\tr b'+\sum_i w_i\phi_i'(x_i)(x_i^*-x_i)\\
+ &\le -Mt_T\norm{b'}_2^2+\sum_i w_i .
+\end{align*}
+Here $\phi_i'(x_i)(x_i^*-x_i)\le 1$ follows by considering whether $x_i$ is above or below $u_i/2$. By Lemma~\ref{change} and $\sum_i\sigma_i\le n$ we have $\sum_i w_i=O(n)$. Hence
+\[
+ c\tr(x-x^*)+M\norm{b'}_2^2\le O(n)/K^4 .
+\]
+Since $|c\tr(x-x^*)|\le K^3$ and $M=K^{10}$, the residual norm and the objective excess are both at most $K^{-2}/2$ for large enough $K$. Evaluating~\eqref{query} to sufficiently high inverse polynomial accuracy and clipping the answer to $[0,u_i]$ gives a vector $\bar x$ satisfying the hypotheses of Lemma~\ref{near} with $\epsilon=K^{-2}$. Its distance to $x^*$ on every edge is less than $1/4$ by the choice of $K$. Since $x^*$ is integral, rounding gives the result.
+\end{proof}
+
+\subsection{Putting Everything Together}
+
+\begin{algorithm}[ht]
+\caption{Exact minimum-cost flow in the multi-pass streaming model.}\label{complete}
+\begin{algorithmic}[1]
+\Procedure{MinCostFlow}{$G,b,c,u$}
+\State Sample the seed of Theorem~\ref{isolate} and use costs~\eqref{perturb} in every subsequent pass
+\State Set $t_0=0$, $\widetilde y^{(0)}=0$, $x^{(0)}=u/2$ and compute $\ell^{(0)},\widehat\rho^{(0)}$ by Lemma~\ref{start}
+\State Set $\ell^{(1)}=\ell^{(0)}$, store the initial endpoint, and set $t_1=K^{-30}$
+\For{$j=1,\ldots,T-1$}
+\State Perform \proc{ShortStep} at time $j$ and set $t_{j+1}=(1+\theta)t_j$
+\EndFor
+\State Compute $\widetilde y^{(T)}$ by the centering part of \proc{ShortStep}
+\State In one pass accumulate $A\tr f$ for $f_e$ given by \proc{QueryFlow}$(e)$
+\If{$A\tr f\ne b$}
+\State \Return infeasible
+\EndIf
+\State In the last pass return \proc{QueryFlow}$(e)$ on reading each edge $e$
+\EndProcedure
+\Procedure{QueryFlow}{$e$}
+\State Recover the cost from the seed and the weight from the $T$-transcript
+\State Evaluate~\eqref{query} using the stored final potentials, clip to $[0,u_e]$ and round to the nearest integer
+\State \Return the rounded value
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+\begin{proof}[Proof of Theorem~\ref{main}]
+Consider Algorithm~\ref{complete}, with the conventions of Section~\ref{prelim} for loops and zero capacity edges. We condition throughout on successful isolation when the instance is feasible, and on the success of each randomized subroutine as it is called. We spell out the order in which we apply the lemmas, since both the estimates of effective resistances and the weights depend on earlier estimates.
+
+Lemma~\ref{start} gives the first transcript with $h^{(0)}=0$. Suppose we have constructed the $j$-transcript and proved~\eqref{inv} through $h^{(j-1)}$. The preceding update bounds the discrepancy between $w^{(j-1)}$ and $\tau^{(j-1)}$. Lemma~\ref{local} therefore controls the movement through the center at $j$. We compute its potentials by Lemma~\ref{newton}. At this point both endpoints of every interval finishing at $j$ are fixed. Lemma~\ref{resistance} now gives~\eqref{err} at $j$. Lemma~\ref{forget} realizes the next update with error at most $\kappa$, and the inductive step of Lemma~\ref{change} gives~\eqref{inv} for $h^{(j)}$. This proves the induction without using any estimate before it has been constructed.
+
+On a feasible instance Lemma~\ref{last} ensures that the rounded answers form an integral optimum. On an infeasible instance no vector whose entries satisfy the capacity bounds can pass the demand check. The check uses exact integer addition and the same deterministic query procedure as the output pass. Theorem~\ref{isolate} ensures optimality for the original costs. In particular we can discard the earlier endpoints and retain just the final transcript, the final potentials, the initialization data and the seed to answer all edge queries.
+
+There are $O(\sqrt n\,\xi^{-22}\log K)$ iterations. Each uses $\Ot(1)$ passes by Lemmas~\ref{newton} and~\ref{resistance}. The total space is $\Ot(n)$ bits by the transcript bound, Lemma~\ref{solve} and Appendix~\ref{precision}. We can evaluate a single perturbed cost once and reuse it throughout an edge query. The rest of the query reads only the two relevant columns of each sketch matrix and the two relevant potentials in each record, and takes $\polylog(K)$ bit operations with random access to working memory. This proves the query time stated after Theorem~\ref{main}. All remaining computations take polynomial time in $n,\log W$ by Appendices~\ref{lap}--\ref{field}.
+
+Finally, every randomized sketch and sparsifier has failure probability at most $K^{-C_1}$ conditional on the preceding transcript, for an arbitrarily large fixed $C_1$ by increasing the sample sizes. There are polynomially many such events, including the initialization and all intermediate sparsifications. A union bound, together with the failure probability of Theorem~\ref{isolate}, gives the claimed success probability. All routines have fixed storage and iteration limits and may report failure if any limit is exceeded.
+\end{proof}
+
+\begin{thebibliography}{HLMT26xx}
+\bibitem[Ach03]{ach}
+Dimitris Achlioptas.
+\emph{Database-friendly random projections: Johnson--Lindenstrauss with binary coins}.
+JCSS 66, 2003.
+
+\bibitem[ACK19]{ack}
+Sepehr Assadi, Yu Chen, and Sanjeev Khanna.
+\emph{Polynomial pass lower bounds for graph streaming algorithms}.
+\refpaper{1904.04720}.
+
+\bibitem[AG09]{ag09}
+Kook Jin Ahn and Sudipto Guha.
+\emph{Graph sparsification in the semi-streaming model}.
+\refpaper{0902.0140}.
+
+\bibitem[AG11]{ag}
+Kook Jin Ahn and Sudipto Guha.
+\emph{Linear programming in the semi-streaming model with application to the maximum matching problem}.
+\refpaper{1104.2315}.
+
+\bibitem[AG18]{ag18}
+Kook Jin Ahn and Sudipto Guha.
+\emph{Access to data and number of iterations: Dual primal algorithms for maximum matching under resource constraints}.
+ACM TOPC 4(4), 2018.
+
+\bibitem[AGL$^+$24]{agl}
+Sepehr Assadi, Prantar Ghosh, Bruno Loff, Parth Mittal, and Sagnik Mukhopadhyay.
+\emph{Polynomial pass semi-streaming lower bounds for $k$-cores and degeneracy}.
+\refpaper{2405.14835}.
+
+\bibitem[AGM12]{agm}
+Kook Jin Ahn, Sudipto Guha, and Andrew McGregor.
+\emph{Graph sketches: Sparsification, spanners, and subgraphs}.
+PODS, 2012.
+
+\bibitem[AJJ$^+$22]{ajj}
+Sepehr Assadi, Arun Jambulapati, Yujia Jin, Aaron Sidford, and Kevin Tian.
+\emph{Semi-streaming bipartite matching in fewer passes and optimal space}.
+\refpaper{2011.03495}.
+
+\bibitem[ALT21]{alt}
+Sepehr Assadi, S. Cliff Liu, and Robert E. Tarjan.
+\emph{An auction algorithm for bipartite matching in streaming and massively parallel computation models}.
+SOSA, 2021.
+
+\bibitem[Ass25]{ass}
+Sepehr Assadi.
+\emph{A simple $(1-\epsilon)$-approximation semi-streaming algorithm for maximum (weighted) matching}.
+TheoretiCS 4, 2025. \refpaper{2307.02968}.
+
+\bibitem[BBE$^+$22]{bbe}
+Joakim Blikstad, Jan van den Brand, Yuval Efron, Sagnik Mukhopadhyay, and Danupon Nanongkai.
+\emph{Nearly optimal communication and query complexity of bipartite matching}.
+\refpaper{2208.02526}.
+
+\bibitem[BCD$^+$25]{bcd}
+Aaron Bernstein, Jiale Chen, Aditi Dudeja, Zachary Langley, Aaron Sidford, and Ta-Wei Tu.
+\emph{Matching composition and efficient weight reduction in dynamic matching}.
+\refpaper{2410.18936}.
+
+\bibitem[BFKL21]{bfkl}
+Ruben Becker, Sebastian Forster, Andreas Karrenbauer, and Christoph Lenzen.
+\emph{Near-optimal approximate shortest paths and transshipment in distributed and streaming models}.
+\refpaper{1607.05127}.
+
+\bibitem[BLL$^+$21]{bll}
+Jan van den Brand, Yin Tat Lee, Yang P. Liu, Thatchaphol Saranurak, Aaron Sidford, Zhao Song, and Di Wang.
+\emph{Minimum Cost Flows, MDPs, and $\ell_1$-Regression in Nearly Linear Time for Dense Instances}.
+In STOC, pages 859--869, 2021. \refpaper{2101.05719}.
+
+\bibitem[BLSS20]{blss}
+Jan van den Brand, Yin Tat Lee, Aaron Sidford, and Zhao Song.
+\emph{Solving tall dense linear programs in nearly linear time}.
+\refpaper{2002.02304}.
+
+\bibitem[BSW26]{bsw}
+Jan van den Brand, Zhao Song, and Albert Weng.
+\emph{Computing Flows in Subquadratic Space}. ICALP, 2026. \refpaper{2605.09547}.
+
+\bibitem[CJWY25]{cjwy}
+Amit Chakrabarti, Jeffrey Jiang, David P. Woodruff, and Taisuke Yasuda.
+\emph{Streaming algorithms for $\ell_p$ flows and $\ell_p$ regression}.
+ICLR, 2025.
+
+\bibitem[CKL$^+$22]{ckl}
+Li Chen, Rasmus Kyng, Yang P. Liu, Richard Peng, Maximilian Probst Gutenberg, and Sushant Sachdeva.
+\emph{Maximum flow and minimum-cost flow in almost-linear time}.
+\refpaper{2203.00671}.
+
+\bibitem[CKP$^+$21]{ckp}
+Lijie Chen, Gillat Kol, Dmitry Paramonov, Raghuvansh R. Saxena, Zhao Song, and Huacheng Yu.
+\emph{Almost optimal super-constant-pass streaming lower bounds for reachability}.
+STOC, 2021.
+
+\bibitem[CMSV17]{cmsv}
+Michael B. Cohen, Aleksander M\k{a}dry, Piotr Sankowski, and Adrian Vladu.
+\emph{Negative-weight shortest paths and unit capacity minimum cost flow in $\Ot(m^{10/7}\log W)$ time}.
+\refpaper{1605.01717}.
+
+\bibitem[CP14]{hash}
+Tobias Christiani and Rasmus Pagh.
+\emph{Generating $k$-independent variables in constant time}.
+\refpaper{1408.2157}.
+
+\bibitem[CP15]{cp}
+Michael B. Cohen and Richard Peng.
+\emph{$\ell_p$ row sampling by Lewis weights}.
+\refpaper{1412.0588}.
+
+\bibitem[CRS95]{crs}
+Suresh Chari, Pankaj Rohatgi, and Aravind Srinivasan.
+\emph{Randomness-optimal unique element isolation with applications to perfect matching and related problems}.
+SIAM J. Comput. 24, 1995.
+
+\bibitem[DS08]{ds}
+Samuel I. Daitch and Daniel A. Spielman.
+\emph{Faster lossy generalized flow via interior point algorithms}.
+\refpaper{0803.0988}.
+
+\bibitem[FGT16]{fgt}
+Stephen Fenner, Rohit Gurjar, and Thomas Thierauf.
+\emph{Bipartite perfect matching is in quasi-NC}.
+\refpaper{1601.06319}.
+
+\bibitem[FKM$^+$05]{fkm}
+Joan Feigenbaum, Sampath Kannan, Andrew McGregor, Siddharth Suri, and Jian Zhang.
+\emph{On graph problems in a semi-streaming model}.
+Theoret. Comput. Sci. 348, 2005.
+
+\bibitem[FLZ26]{fieldref}
+Siyuan Fu, Zhiming Li, and Huaiqing Zuo.
+\emph{Irreducible trinomials over the binary field: An elliptic-curve criterion and explicit families}.
+\refpaper{2611.34282}.
+
+\bibitem[GJ25]{gj}
+Hossein Gholizadeh and Yonggang Jiang.
+\emph{A subquadratic two-party communication protocol for minimum cost flow}.
+\refpaper{2510.03427}.
+
+\bibitem[GKMS19]{gkms}
+Buddhima Gamlath, Sagar Kale, Slobodan Mitrovi\'c, and Ola Svensson.
+\emph{Weighted matchings via unweighted augmentations}.
+\refpaper{1811.02760}.
+
+\bibitem[GO16]{go}
+Venkatesan Guruswami and Krzysztof Onak.
+\emph{Superlinear lower bounds for multipass graph processing}.
+\refpaper{1212.6925}.
+
+\bibitem[GT89a]{gab}
+Harold N. Gabow and Robert E. Tarjan.
+\emph{Faster scaling algorithms for network problems}.
+SIAM J. Comput. 18, 1989.
+
+\bibitem[GT89b]{gold}
+Andrew V. Goldberg and Robert E. Tarjan.
+\emph{Finding minimum-cost circulations by canceling negative cycles}.
+JACM 36, 1989.
+
+\bibitem[GTV18]{gtv}
+Rohit Gurjar, Thomas Thierauf, and Nisheeth K. Vishnoi.
+\emph{Isolating a vertex via lattices: Polytopes with totally unimodular faces}.
+\refpaper{1708.02222}.
+
+\bibitem[HK73]{hk}
+John E. Hopcroft and Richard M. Karp.
+\emph{An $n^{5/2}$ algorithm for maximum matchings in bipartite graphs}.
+SIAM J. Comput. 2, 1973.
+
+\bibitem[HLMT26]{hlmt}
+Gary Hoppenworth, George Z. Li, Sepideh Mahabadi, and Jakub Tarnawski.
+\emph{Semi-streaming reachability and shortest paths in $n^{1/3+o(1)}$ passes}.
+\refpaper{2611.05061}.
+
+\bibitem[JNS25]{jns}
+Yonggang Jiang, Danupon Nanongkai, and Pachara Sawettamalya.
+\emph{Minimum $s$--$t$ cuts with fewer cut queries}.
+\refpaper{2510.18274}.
+
+\bibitem[Jof74]{joffe}
+A. Joffe.
+\emph{On a set of almost deterministic $k$-independent random variables}.
+Ann. Probab. 2, 1974.
+
+\bibitem[KP15]{kp}
+Donggu Kang and James Payor.
+\emph{Flow rounding}.
+\refpaper{1507.08139}.
+
+\bibitem[KPPS17]{kpps}
+Rasmus Kyng, Jakub Pachocki, Richard Peng, and Sushant Sachdeva.
+\emph{A Framework for Analyzing Resparsification Algorithms}.
+In SODA, pages 2032--2043, 2017. \refpaper{1611.06940}.
+
+\bibitem[KS01]{ks}
+Adam R. Klivans and Daniel A. Spielman.
+\emph{Randomness efficient identity testing of multivariate polynomials}.
+STOC, 2001.
+
+\bibitem[Kuh55]{kuhn}
+Harold W. Kuhn.
+\emph{The Hungarian method for the assignment problem}.
+Naval Research Logistics Quarterly 2, 1955.
+
+\bibitem[LKK23]{lkk}
+Quanquan C. Liu, Yiduo Ke, and Samir Khuller.
+\emph{Scalable auction algorithms for bipartite maximum matching problems}.
+\refpaper{2307.08979}.
+
+\bibitem[LLY26]{lly}
+Bojun Liu, S. Cliff Liu, and Shuaibo Yang.
+\emph{Truly sublinear passes for exact maximum weight bipartite matching}.
+\refpaper{2612.16823}.
+
+\bibitem[LS14]{ls}
+Yin Tat Lee and Aaron Sidford.
+\emph{Path Finding Methods for Linear Programming: Solving Linear Programs in $\widetilde O(\sqrt{\mathrm{rank}})$ Iterations and Faster Algorithms for Maximum Flow}.
+In FOCS, pages 424--433, 2014.
+
+\bibitem[LS19]{ls19}
+Yin Tat Lee and Aaron Sidford.
+\emph{Solving linear programs with $\Ot(\sqrt{\operatorname{rank}})$ linear system solves}.
+\refpaper{1910.08033}.
+
+\bibitem[LSZ$^+$23]{lsz}
+S. Cliff Liu, Zhao Song, Hengjie Zhang, Lichen Zhang, and Tianyi Zhou.
+\emph{Space-efficient interior point method, with applications to linear programming and maximum weight bipartite matching}.
+ICALP, 2023. Revised full version, \refpaper{2009.06106}.
+
+\bibitem[M\k{a}d13]{mad}
+Aleksander M\k{a}dry.
+\emph{Navigating central path with electrical flows: From flows to matchings, and back}.
+\refpaper{1307.2205}.
+
+\bibitem[McG05]{mcg05}
+Andrew McGregor.
+\emph{Finding graph matchings in data streams}.
+APPROX-RANDOM, 2005.
+
+\bibitem[McG14]{mcg}
+Andrew McGregor.
+\emph{Graph stream algorithms: A survey}.
+SIGMOD Record 43(1), 2014.
+
+\bibitem[MN20]{mn}
+Sagnik Mukhopadhyay and Danupon Nanongkai.
+\emph{Weighted min-cut: Sequential, cut-query and streaming algorithms}.
+\refpaper{1911.01651}.
+
+\bibitem[Mun57]{mun}
+James Munkres.
+\emph{Algorithms for the assignment and transportation problems}.
+J. Soc. Indust. Appl. Math. 5, 1957.
+
+\bibitem[MVV87]{mvv}
+Ketan Mulmuley, Umesh V. Vazirani, and Vijay V. Vazirani.
+\emph{Matching is as easy as matrix inversion}.
+Combinatorica 7, 1987.
+
+\bibitem[PS17]{ps}
+Ami Paz and Gregory Schwartzman.
+\emph{A $(2+\epsilon)$-approximation for maximum weight matching in the semi-streaming model}.
+\refpaper{1702.04536}.
+
+\bibitem[RSW18]{rsw}
+Aviad Rubinstein, Tselil Schramm, and S. Matthew Weinberg.
+\emph{Computing exact minimum cuts without knowing the graph}.
+\refpaper{1711.03165}.
+
+\bibitem[SS11]{ss}
+Daniel A. Spielman and Nikhil Srivastava.
+\emph{Graph sparsification by effective resistances}.
+\refpaper{0803.0929}.
+
+\bibitem[SW09]{sw}
+Daniel A. Spielman and Jae Oh Woo.
+\emph{A note on preconditioning by low-stretch spanning trees}.
+\refpaper{0903.2816}.
+
+\bibitem[Tra26]{tra}
+Ohad Trabelsi.
+\emph{Rounded potentials certify exact maximum flow}.
+\refpaper{2611.20475}.
+
+\bibitem[Tro12]{tropp}
+Joel A. Tropp.
+\emph{User-Friendly Tail Bounds for Sums of Random Matrices}.
+Foundations of Computational Mathematics, 12:389--434, 2012. \refpaper{1004.4389}.
+
+\bibitem[WC81]{wc}
+Mark N. Wegman and J. Lawrence Carter.
+\emph{New hash functions and their use in authentication and set equality}.
+JCSS 22, 1981.
+
+\bibitem[ZROJ11]{zroj}
+Michael Zargham, Alejandro Ribeiro, Asuman Ozdaglar, and Ali Jadbabaie.
+\emph{Accelerated dual descent for network optimization}.
+\refpaper{1104.1157}.
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{Solving Laplacian Systems in Low Space}\label{lap}
+
+For completeness we describe an implementation of Lemma~\ref{solve}. We use a binary tree of sparsifiers and a spanning tree inside each stored graph. The former bounds the number of passes, while the latter allows us to perform the local computations in polynomial time even if the conductances are very large or very small.
+
+\begin{proof}[Proof of Lemma~\ref{solve}]
+All products with $H$ or $L$ take one scan by decoding the current edge. For any such matrix $D$, a constant-accuracy spectral approximation $P_D$ with $(1-1/16)D\preceq P_D\preceq(1+1/16)D$ can be stored in $n\,\mathrm{polylog}(K)$ bits from one scan. For the streaming sparsification bound see~\cite[Theorem~1.1]{kpps}. We use the merge-and-reduce implementation of~\cite[Section~2.2]{mcg} and the grounded preconditioned iteration of~\cite[Lemmas~24--25]{lly}, with randomized sampling at the merges. Richardson iteration with preconditioner $P_D$ contracts in the $D$ norm by at most $1/15$ per iteration, by diagonalization. It uses $O(\log K)$ scans for any inverse-polynomial accuracy. Solves in the stored graph take no extra scans.
+
+\paragraph{Computing the Sparsifier}
+We use the effective resistance sampling rule of~\cite{ss} with independent retention and an unsampled diagonal. We detail the rounding and the space of the internal solver. Use one leaf for each of the $m$ edge positions, padding to the next power of two with empty leaves. Divide the ground conductances equally among the leaves and combine blocks in a binary merge tree. Round edge weights to sufficiently fine positive dyadics at the leaves. In each merge, write the sum as $D=\beta I+\sum_i b_i b_i\tr$ with weighted incidence vectors $b_i$. Keep the ridge and sample edges independently, retaining each with probability $p_i$ and scaling its matrix by $1/p_i$ on retention. Put
+\[
+ \eta=1/(100\lceil\log_2(2m)\rceil),\quad
+ B_0=C_0\eta^{-2}\log K,\quad \sigma_i=b_i\tr D^{-1} b_i .
+\]
+Choose $p_i$ by rounding $\min(1,B_0\widetilde\sigma_i)$ up to a power of two, with $\sigma_i\le\widetilde\sigma_i\le2\sigma_i$. The expected number retained is at most $4B_0 n$. Cap storage at $10B_0n$ edges per block and declare failure on overflow, an inverse-polynomial probability by scalar concentration. In $D^{-1/2}$ coordinates write $X_i=D^{-1/2}b_i b_i\tr D^{-1/2}$. The centered random summands $(\mathbf1_{\rm retained}/p_i-1)X_i$ have norm at most $1/B_0$ and summed variance at most $I/B_0$ since $X_i^2=\sigma_i X_i$ and $\sum_i X_i\preceq I$. Matrix Bernstein \cite[Theorem 1.4]{tropp} gives relative error $\eta$ except with probability at most $2n\exp(-\Omega(B_0\eta^2))$. Factors multiply over the depth, giving the required constant approximation, including sufficiently small leaf rounding. A streaming binary counter holds $O(\log(2m))$ blocks.
+
+On successful earlier merges each block is bounded above by a constant times its original matrix and below by its share of the ridge. All retained weights are at least the minimum leaf weight. Thus every nonzero $\sigma_i$ is at least $K^{-O(1)}$. Computing it to absolute accuracy below a quarter of this lower bound and adding that tolerance gives the required upper estimate. This uses one in-memory solve per edge, sequentially.
+
+\paragraph{Solving Systems in the Stored Graph}
+We use the relation between total stretch and tree preconditioning~\cite[Theorem~2.1]{sw}. A crude polynomial bound suffices here because the graph is already in memory. Regard $\beta I$ as edges to a common ground vertex. For any stored grounded graph matrix $D$ with $m'$ edges including these edges, let $D_T$ be the grounded matrix of a maximum-weight spanning tree, found by sorting the stored edges. Every edge of weight $b$ has a tree path of at most $n$ edges of weight at least $b$ by the exchange property. For any potential vector, Cauchy--Schwarz bounds that edge's energy by $n$ times the tree energy. Summing gives
+\[
+ D_T\preceq D\preceq n m' D_T .
+\]
+Richardson iteration with step matrix $D_T^{-1}/(nm')$ contracts in tree norm by at most $1-1/(nm')$. A tree solve sums the right-hand side over subtrees to get edge currents, divides by conductances and sums voltage drops from the ground. The tree weights and their inverses are bounded by powers of $K$. The tree norm is polynomially equivalent to the Euclidean norm, also by the displayed comparison. Thus a tree solve with fixed-point rounding unit $2^{-B}$ incurs at most $K^{O(1)}2^{-B}$ additive error on polynomially bounded inputs. The geometric sum in tree norm amplifies local errors by at most $nm'$. Consequently $O(nm'\log K)$ iterations with $B=O(\log K)$ bits suffice for any prescribed $K^{-O(1)}$ absolute accuracy, for leverage estimates and for applying $P_D^{-1}$. In the outer preconditioned iteration use the same argument with contraction $1/15$ in the original matrix norm. All of this uses a constant number of vectors in addition to the stored graph. Cap loop counts, magnitudes and arrays at the stated bounds, declaring failure on overflow.
+\end{proof}
+
+\section{Bit Complexity}\label{precision}
+
+We give details of the precision needed in the implementation. As in~\cite[Appendix~E]{lly}, we bound the errors of the local solves and of the evaluation of the implicit flow. Here we must also account for using the same stored resistance estimate in several later updates. We analyze the exact center for the log weights returned by the rounded transcript. This convention lets us treat the error in an update as a local error and avoids comparing the entire IPM with a separate run in exact arithmetic.
+
+On the good event all magnitudes and relevant inverse scales are bounded by fixed powers of $K$. In detail, $K^{-16}\le\alpha\le K^{20}$, $\norm y_2\le Mt K^3$ at centers, and $w$ is between $\nu/2$ and $4$. For any of the intermediate Newton potentials we also have a polynomial norm bound by the neighborhood in Lemma~\ref{newton} and $H_*\succeq K^{-16}I$. The arguments of $\psi_i$ have polynomial magnitude even in clipped replays. The distance to either endpoint for $\psi_i(z)$ is at least $1/(|z|+2/u_i)$, by considering which half of the interval contains it. Hence $d,q$ and their reciprocals have polynomial bounds. The ridge and the operator norm bounds give polynomial condition numbers and polynomial lower bounds on nonloop $R_i$. The norm of the sketch operator is at most $\sqrt{m+n}$ by its Frobenius norm. Thus absolute inverse-polynomial errors suffice for \eqref{paired}, even after taking logs.
+
+Scalar inverse derivatives can be evaluated by bisection and logs and exponentials on these ranges by range reduction and Taylor approximation. These operations use $\mathrm{polylog}(K)$ bits.
+
+To make the order of the precision choices explicit, first choose $C$ in $\kappa=K^{-C}$ so that $\sqrt m\,\kappa$ is smaller than the margins in Lemma~\ref{change}. The weights returned by replay are rounded log weights followed by exponentiation. We use their exact exponentials in defining the mathematical center. Approximating an exponential when forming a system is charged to the accuracy of the system solve. Choose the accuracy of each stored potential so its effect on any single scalar replay step is at most $\kappa/(10J)$ and its effect on a paired sketch is at most $\kappa/10$. Such a choice involves only polynomial losses. For example,
+\[
+ \psi_i'(z)=d_i(\psi_i(z))^2,\qquad
+ (L+\Delta L)^{-1}-L^{-1}=-(L+\Delta L)^{-1}\Delta L L^{-1}.
+\]
+For $\norm{\Delta L}_2\le\zeta/2$ the second expression has norm at most $2\zeta^{-2}\norm{\Delta L}_2$. The same argument holds for $H$. The log applied to a squared sketch norm loses at most a polynomial factor on the embedding event. Use still finer precision for the individual solves and scalar operations to meet these thresholds. In a stored estimate we use the mathematical linear combination of the rounded sketch evaluations, with the dyadic coefficients in~\eqref{dyadic}. Evaluate this sum exactly on a common fixed point grid, so the same estimate is used every time the record is read. Any error in evaluating an individual log norm is then part of the corresponding interval error in~\eqref{paired}.
+
+Round the update of $t$ upward on a grid fine enough that $\theta/2\le\log(t_{j+1}/t_j)\le 2\theta$ for $j\ge1$. Use $t_1=K^{-30}$ exactly. The only uses of the schedule were this bound, the first and last values, and the iteration count. One can determine the stopping index by generating the rounded schedule using only the current value and a counter. The local contractions of Lemmas~\ref{forget}, \ref{newton} and the Laplacian solver ensure that none of these precision choices needs a number of guard bits proportional to the number of IPM iterations.
+
+\section{Generating the Perturbations}\label{field}
+
+Here is a choice of field that avoids storing any auxiliary tables. Choose $h=2\cdot3^j$ with $j\ge0$ minimal such that $Q=2^h\ge N^{14}W$. Then $h=O(\log(NW))$. Over $\mathbb F_2$ the polynomial
+\[
+ X^{2\cdot3^j}+X^{3^j}+1
+\]
+is irreducible. This is the case $p=3$ of the classical power-substitution construction in~\cite[Proposition~4.2]{fieldref}. Indeed its roots are precisely the elements of order $3^{j+1}$, by factoring $X^{3^{j+1}}-1$. The multiplicative order of $2$ modulo $3^{j+1}$ is $2\cdot3^j$. To see this, $4^{3^j}-1$ is divisible by exactly $3^{j+1}$ among powers of three, as follows by induction by cubing $1+3^{j+1}a$ for $3\nmid a$. Since $2$ has order two modulo three, the asserted order follows. Each root thus has Frobenius orbit of size $h$, proving irreducibility. Arithmetic modulo the displayed polynomial uses $\operatorname{poly}(h)$ bit operations. The two independent coefficient lists require exactly $2kh$ random bits.
+
+\end{document}

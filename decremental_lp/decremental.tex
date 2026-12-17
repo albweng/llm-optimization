@@ -1,0 +1,2080 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools,booktabs,xurl}
+\usepackage{algorithm,algpseudocode,microtype}
+\usepackage[colorlinks,allcolors=blue]{hyperref}
+\hypersetup{pdftitle={Decremental Linear Feasibility and Optimization}}
+% \setcounter{tocdepth}{1}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newcommand{\nb}{\textnormal{\textsc{NoBall}}}
+\newcommand{\E}{\mathbb E}
+\newcommand{\R}{\mathbb R}
+\newcommand{\ot}{\widetilde O}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\op}[1]{\|#1\|_{\rm op}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\rank}{\operatorname{rank}}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\poly}{\operatorname{poly}}
+\newtheorem{assumption}[theorem]{Assumption}
+\newcommand{\OPT}{\operatorname{OPT}}
+\title{Decremental Linear Feasibility and Optimization}
+\allowdisplaybreaks[1]
+\begin{document}
+\maketitle
+\setlength{\emergencystretch}{2em}
+\begin{abstract}
+We consider a system of $n$ linear inequalities in $d$ variables subject
+to online row deletions. Initially and after each deletion we must
+either find a feasible point in a given box or certify that the feasible
+region contains no Euclidean ball of radius $r$. We give a randomized
+algorithm taking $\ot(nd^{3/2}+d^3)$ arithmetic operations in total,
+including preprocessing. The guarantee holds against adaptive deletions.
+In particular, if the first nonempty region contains such a ball, the
+algorithm detects the first feasible time.
+
+The algorithm maintains a center and a regularized Lewis ellipsoid for a Phase~I
+problem. The same potential bounds the number of changes to the
+ellipsoid and the variance of estimates of gradient differences.
+For a fixed linear objective, we use the feasibility algorithm to
+maintain a feasible point with additive error at most $\eps$ times
+the objective range on the box, or give the same negative answer, in total time
+$\ot((nd^{3/2}+d^3)/\eps)$.
+\end{abstract}
+\newpage
+\tableofcontents
+\section{Introduction}
+How much more expensive is it to solve a linear program after every
+change to its constraints than to solve it once? Consider the case
+where an algorithm is given all the inequalities initially and a user
+subsequently withdraws them one at a time. For feasibility there is
+only one event to detect. As soon as the algorithm finds a point
+satisfying all the remaining inequalities, it can return that point
+after every subsequent deletion.
+
+The difficulty is in the updates \emph{before} this event. For example,
+consider $x\ge 1/2$ and $n-1$ copies of $x\le-1/2$. An adversary who
+deletes the upper bound used in a two-row proof of infeasibility can
+invalidate such a proof at every step. Nevertheless, one would like to
+pay for the common obstruction just once. If the deletion order were
+known in advance, binary search would reduce the problem to a
+logarithmic number of static feasibility tests. Online, even the identity
+of the next row may depend on the current answer.
+
+The reverse problem, in which inequalities arrive one at a time,
+arises naturally in cutting-plane methods. A separating hyperplane
+excludes the current point and gives the algorithm a smaller region in
+which to search. For deletions, the old search region can exclude
+every point one would like to find. We instead search in a relaxation
+that always has an interior point, and maintain a lower bound on the
+amount of relaxation needed. This gives the same total running time
+for deletions as for insertions in the incremental companion
+manuscript.\footnote{\label{incnote}%
+\emph{A Cutting-Plane Method from Lewis-Weight Gradient Maintenance},
+\href{https://github.com/rpeng233/PaperReader/blob/main/LSCuttingPlanes/20261201.pdf}{version 20261201},
+Theorem~1.2. We refer to this manuscript as the incremental draft.
+Its insertion theorem is cited for comparison, not used in the proof.}
+
+\subsection{Problem and results}
+Let $A\in\R^{n\times d}$ have rows $a_i^\top$ and let $b\in\R^n$.
+We impose no sign or rank restrictions. By the change of variables
+$x_{\rm orig}=x_0+R_0 x$ we may take the given box
+$x_0+[-R_0,R_0]^d$, $R_0>0$, to be the unit box; all radii and
+inequalities below are in the new coordinates. Initially $I_0=[n]$.
+At time $t$ one label is removed from $I_{t-1}$ to give $I_t$.
+Write
+\[
+ K_t=\{x\in[-1,1]^d:A_{I_t}x\ge b_{I_t}\}.
+\]
+Following the cutting-plane formulation of Lee, Sidford and Wong
+\cite[Definition~3]{LSW15:conf} and Jiang, Lee, Song and Wong
+\cite[Theorem~4.1]{JLSW20:conf}, we allow either of two answers:
+\[
+ x\in K_t \qquad\text{or}\qquad
+ \nb:\quad B_2(y,r)\not\subseteq K_t\quad\text{for every }y\in\R^d.
+\]
+Here $B_2(y,r)$ is closed and $0<r\le1$. Both answers may be valid
+for a thin nonempty set. A negative answer need not include dual
+multipliers; Section~\ref{sec:dec:witness} describes a checkable witness.
+
+The algorithm answers at time zero and after each update, before the
+next deletion is revealed. The adversary may use randomness and all
+past answers but not the running times or private state. The stream
+length $T\le n$ need not be known. We count exact real field operations,
+comparisons, independent fair bits, array accesses and additions,
+subtractions and comparisons of integer indices of magnitude polynomial
+in the dimensions and work performed. This is not a bit complexity
+bound. For $n,d\ge1$ and $0<\delta<1$, let
+$\kappa=(n+d)/(\delta r)$. The notation $\ot$ suppresses powers of
+$\log\kappa$ and, for optimization, of $\log(\kappa/\eps)$.
+\begin{theorem}[Online decremental feasibility]\label{main}
+There is a randomized algorithm that answers initially and after
+each deletion, before learning the next deletion. With probability
+at least $1-\delta$ every answer is correct. Including preprocessing,
+all updates and all answers, the total cost in the arithmetic model is
+\[
+  \ot(nd^{3/2}+d^3).
+\]
+The cost may be capped deterministically, counting an abort as failure.
+\end{theorem}
+
+Over a full stream the amortized cost per deletion is
+$\ot(d^{3/2}+d^3/n)$; a single deletion may cost more.
+
+\paragraph{Fixed-objective optimization.}
+A feasible point survives every deletion, but an optimal point need
+not remain optimal. For example, when minimizing $x$ subject to
+$x\ge b_i$ in one dimension, deleting the largest remaining lower
+bound can change the answer at every update. For approximation,
+however, it suffices to notice when the minimum has fallen
+substantially below the value of the point we have kept.
+
+Fix $c\in\R^d$ before the stream. For $c\ne0$ use
+\[
+ f(x)=\frac{c^\top x}{2\|c\|_1}\in[-1/2,1/2].
+\]
+For $c=0$ put $f=0$. At each nonempty snapshot write
+$\OPT_t=\min_{x\in K_t} f(x)$. For $0<\eps\le1$, require each point answer to satisfy
+$f(x)\le\OPT_t+\eps$ in addition to $x\in K_t$. The alternative
+answer \nb\ is unchanged. If $s$ is the first nonempty time, set
+$\Delta=\OPT_s-\OPT_T$; set $\Delta=0$ if no such $s$ exists.
+Nesting gives $0\le\Delta\le1$. For optimization, $\ot$ hides only
+powers of $\log(\kappa/\eps)$.
+
+\begin{theorem}[Online decremental optimization]\label{opt}
+There is a randomized algorithm answering initially and after each
+deletion, before learning the next one. Including preprocessing, updates
+and reporting, its total arithmetic cost can be capped at
+\[
+ \ot\left(\frac{nd^{3/2}+d^3}{\eps}\right).
+\]
+With probability at least $1-\delta$, all answers are correct, there
+is no abort, and the number of operations is
+\[
+ \ot\left((nd^{3/2}+d^3)
+       \left(1+\min\{T,\Delta/\eps\}\right)\right).
+\]
+\end{theorem}
+
+For an absolute tolerance $e>0$ on $c^\top x_{\rm orig}$ and $c\ne0$,
+take $\eps=\min\{1,e/(2R_0\|c\|_1)\}$. The denominator is the objective
+range on the original box, not the possibly much smaller range on $K_t$.
+This is additive accuracy, not a multiplicative approximation to $\OPT_t$.
+
+The refined bound distinguishes one large drop from many small ones.
+If a single deletion moves the optimum across many levels, one new
+optimization suffices. If the total drop is at most $\eps$, the cost
+is the feasibility bound up to logarithms.
+
+\begin{corollary}[First feasibility]\label{first}
+Suppose the first nonempty $K_t$, if any, contains an $r$-ball.
+On the success event of either theorem, the first point report
+identifies that time. Every later answer is a feasible point, and
+in Theorem~\ref{opt} it is also an approximate minimizer.
+\end{corollary}
+\begin{proof}
+No point is valid earlier. From that time on the same ball remains,
+so \nb\ is invalid.
+\end{proof}
+Without the promise even $K_t=\{0\}$ permits either answer. In
+particular Theorem~\ref{main} does not decide exact emptiness for
+arbitrary real data.
+
+\subsection{Comparison with previous work}
+Table~\ref{results} compares algorithms for explicit dense inequalities.
+We count the cost of one static solve separately from the cost of an
+entire online sequence. In particular the bound of Theorem~\ref{main}
+is a factor $\sqrt d$ above the displayed static regression bound, up
+to logarithms, \emph{independently} of the number of deletions.
+For $T=\Theta(n)$ and $d\le n^{2/3}$, restarting that static algorithm
+at every update gives $\ot(n^2d)$, whereas Theorem~\ref{main} gives
+$\ot(nd^{3/2})$.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Method & Problem & Time up to logarithms\\
+\midrule
+Cutting planes \cite{JLSW20:conf} & One feasibility test & $nd^2+d^3$\\
+$\ell_1$ regression \cite{BLLSSSW21:conf} & One feasibility test & $nd+d^{5/2}$\\
+\midrule
+Positive LP reduction \cite{BKS23:conf} & Deletions, feasibility & $nd^2/r^2$\\
+Incremental draft, Thm.~1.2 & Insertions, feasibility & $nd^{3/2}+d^3$\\
+Theorem~\ref{main} & Deletions, feasibility & $nd^{3/2}+d^3$\\
+Theorem~\ref{opt} & Deletions, optimization & $(nd^{3/2}+d^3)/\eps$\\
+\bottomrule
+\end{tabular}
+\caption{The last four bounds include preprocessing and the whole stream.
+The regression and positive LP rows use the reductions in Appendix~\ref{baselines}; the latter
+assumes $1/r\le(n+d)^{O(1)}$. We use each source's cost model, not a
+common bit bound. Statement numbers refer to full versions unless indicated.}
+\label{results}
+\end{table}
+
+\paragraph{Static algorithms.}
+An explicit scan implements a separation oracle in $O(nd)$ time.
+The bound $O((d\,\mathrm{SO}+d^3)\log(2d/r))$ of
+\cite[Theorem~4.1]{JLSW20:conf} gives the first row. Interior-point
+methods exploit the explicit matrix more directly; see, for example,
+\cite[Theorem~1]{BLSS20:conf} for tall dense programs. Recent
+matrix-multiplication time results \cite[Theorem~3.17]{S26:arxiv},
+\cite[Theorem~4.1]{JKZ26:arxiv} concern static optimization with
+residual guarantees. For our comparison we want a point satisfying
+every inequality exactly, even though the negative answer is approximate.
+
+One can achieve this by tightening each inequality and minimizing
+the sum of positive violations by $\ell_1$ regression
+\cite[Theorem~1.2]{BLLSSSW21:conf}. Restarting after every update
+gives total time $\ot((T+1)(nd+d^{5/2}))$. The same bound holds for
+optimization by the level tests of Section~\ref{levels}.
+
+\paragraph{Dynamic linear programs.}
+In fixed dimension, geometric data structures support both
+insertions and deletions of halfspaces and allow the objective
+to change from query to query. For example, Agarwal, Eppstein
+and Matou\v{s}ek \cite[Section~1, Table~1]{AEM92:conf} give a
+tradeoff between query and amortized update time whose constants
+depend on the dimension. We seek bounds polynomial in both $n$
+and $d$, even when $d$ grows as a power of $n$.
+
+Bhattacharya, Kiss and Saranurak \cite[Theorem~1.1]{BKS23:conf}
+maintain a multiplicative $(1+\eta)$-approximation for packing and
+covering programs in $\ot(N/\eta^3+t/\eta)$ total time for $N$
+nonzeros and $t$ updates, all relaxing or all restricting. Their
+logarithms include the spread of nonzero data. Closer to our problem,
+their algorithm for mixed positive LPs (Section~3, (3.1) and
+Theorem~3.1) finds the first approximate point under relaxing entry updates in
+$\ot(N/\eta^2+t)$ time for polynomial spread.
+
+What does the latter bound imply for general linear inequalities?
+Replace each variable by the difference of two nonnegative variables
+whose sum is one. A sign then determines which of the two variables
+appears in a packing constraint. Normalizing the pairs after an
+approximate solve converts multiplicative error $\eta$ into an
+additive loss of order $\eta\sqrt d$ on a row of unit Euclidean norm.
+Thus choosing $\eta$ of order $r/\sqrt d$ and tightening the rows
+gives the third row of Table~\ref{results}. Theorem~\ref{main}
+instead has logarithmic dependence on $1/r$ and applies without a
+bound on the ratio of input coefficients.
+
+The term \emph{decremental linear optimization} also occurs in work
+on dynamic matching. Chen, Sidford and Tu \cite[Problem~3.1 and
+Algorithm~1]{CST25:conf} delete \emph{coordinates} of a nonnegative,
+downward-closed convex set. They rebuild when the value retained by
+the current solution falls too far. Here deleting a constraint leaves
+both the point and its value unchanged. The task is to detect an
+improvement elsewhere in the feasible region.
+
+\subsection{Overview of the algorithm}
+Our starting point is the Lewis-weight barrier of Lee and Sidford
+\cite[Section~5]{LS19:arxiv}. In a path-following method the barrier
+guides the iterates toward an optimum of a fixed program. Here the
+program itself changes. We need a potential for which a deletion
+helps even at an iterate that is only approximately centered.
+
+\paragraph{A certificate for many deletions.}
+Consider the standard Phase~I problem \cite[Section~11.4.1]{BV04:book}
+\[
+ \min\theta\qquad\text{subject to}\qquad
+ A_{I_t}x+\theta\mathbf1\ge b_{I_t},\quad x\in[-1,1]^d.
+\]
+After normalization, an $r$-ball implies feasibility at $\theta=-r/2$.
+The two stopping conditions are $\theta\le0$, which gives a point,
+and a dual lower bound strictly above $-r/2$, which rules out the
+ball. In the latter case we keep the dual certificate implicit. If the
+total weight of subsequent deletions is small, we can correct the
+dual solution to omit all those rows without changing the center.
+This is why the number of expensive updates need not depend on the
+number of times a particular sparse certificate becomes invalid.
+
+\paragraph{A potential for both the center and the shape.}
+The Lewis barrier can be written as a maximization over row weights
+or a minimization over ellipsoids. A decrease in the objective at a
+fixed choice of weights need not survive maximization. In the second
+form, moving the plane outwards and improving the ellipsoid
+both decrease the objective. We therefore minimize jointly over the
+lifted point $z=(x,\theta)$ and the positive definite shape matrix $N$.
+The potential $F$ consists of the linear term $\tau\theta$, the
+negative log volume $-\frac12\log\det N$ and a penalty for each plane.
+If $q_i$ is the squared ratio of the ellipsoid's reach toward plane $i$
+to the slack $s_i$, the penalty is, up to a constant,
+\[
+ -\zeta\log s_i+\frac{\zeta q_i}{2}+\frac{q_i^k}{2k}.
+\]
+Its negative derivative in $\log s_i$ is the weight
+$w_i=\zeta(1+q_i)+q_i^k$. Here $k=O(\log(n+d))$ and $\zeta$ is
+chosen so that the uniform part of the weights sums to at most $d+1$.
+When neither stopping condition holds, we raise $\tau$, placing more
+weight on reducing $\theta$. This is the only operation that can
+increase $F$. Sections~\ref{origin}--\ref{sec:dec:schedule} bound the
+sum of these increases and hence the number of changes to the
+center, shape, or relaxed system by $\ot(d)$.
+
+\paragraph{Estimating the change rather than the gradient.}
+Factor $N=CC^\top$ and write $g=C^\top\nabla_z F$ for the
+gradient in factor coordinates.
+The incremental draft estimates differences using common random bits
+at two endpoints. We do this for $g$ itself. This removes the need to
+transport old errors between norms, but even a rotation of $C$ that
+preserves the ellipsoid can change $g$. Two observations resolve this.
+First, the earlier point remains feasible for the later rows, so a
+\emph{backward} potential comparison bounds the changes in slacks and
+weights. Second, each change in $C$ has rank one. Over $\ell$ steps
+only $\ell$ directions can change independently of the slacks.
+Together these facts give a variance bound of $\ot(1+\ell)$ for
+one estimate of the difference (Section~\ref{sec:dec:history}).
+
+The dyadic intervals used in gradient maintenance have total length
+$\ot(d)$. An experiment takes $\ot(n+d^2)$ time, once we can sample
+the rows. Keeping suitable sampling probabilities is more expensive:
+rebuilding every $\ell_0$ steps costs $\ot(nd^2/\ell_0+d^3)$ and refreshing
+individual rows costs $\ot(nd\ell_0+d^3)$. Taking $\ell_0$ of order $\sqrt d$
+gives the bound in Theorem~\ref{main}
+(Sections~\ref{sec:dec:tracking}--\ref{assembly}).
+
+\paragraph{Optimization.}
+For a fixed level $u$, the constraint $f(x)\le u$ preserves the
+deletion-only structure. Rather than run many levels in parallel,
+we wait for a point improving a near-optimal solution by $\eps/2$.
+Section~\ref{levels} shows how to interpret a negative answer even on
+a thin slice, and charges every new level to an actual decrease in
+the optimum. This part uses only the statement of Theorem~\ref{main}.
+
+\section{Preliminaries and the Lewis barrier}
+We first reduce to bounded rows and recall the matrix formulation of
+the Lewis barrier. Until Section~\ref{levels}, all parameters refer to
+one instance of Theorem~\ref{main}.
+\subsection{Preprocessing without square roots}
+\begin{lemma}[Input reduction]\label{normalize}
+It suffices to process a single stream of at most $n$ rows with
+$1/2<\|a_i\|\le1$ and $|b_i|\le\sqrt d$, using the internal margin
+$r_\circ=r/2$. More precisely, it suffices to find a feasible point
+or exclude a point of the box with $a_i^\top x-b_i\ge r_\circ$ on
+every live processed row. The extra cost is $O(nd)$.
+\end{lemma}
+\begin{proof}
+Compute $p_i=\|a_i\|_1$ by sign comparisons and additions.
+Discard $b_i\le-p_i$ as redundant. Mark $b_i>p_i$ as impossible;
+while any such row remains, report \nb\ and keep the live labels
+without starting the numerical algorithm. Both tests include zero
+normals. When the last impossible row disappears (possibly at time
+zero), start once on the remaining nonredundant rows, or output the
+origin forever if there are none. A later redundant deletion just
+repeats the last answer.
+
+Divide each retained inequality by $\max_j |a_{ij}|>0$, then halve
+both sides while the squared norm exceeds one. The norm before halving
+is between $1$ and $\sqrt d$, so this costs $O(d+\log(2d))$ per row
+by updating the squared norm and applying the total scale once.
+The final norm exceeds $1/2$ and $|b_i|\le\|a_i\|_1\le\sqrt d$.
+If $B_2(x,r)\subset K_t$, minimizing each linear form over the ball
+gives $a_i^\top x-b_i\ge r\|a_i\|\ge r_\circ$. Conversely, any
+point satisfying the retained inequalities in the box is feasible
+for the original target after undoing the affine map. This proves
+both output implications. The bookkeeping is deterministic, so the
+reduction preserves the adversary model.
+\end{proof}
+
+The lift has $D=d+1$ coordinates, hence $2D$ permanent box faces.
+In the remainder $n$ stays the original upper bound, even if some rows
+are absent when the numerical algorithm starts. Put
+\[
+D=d+1,\quad m=n+2D,\quad \zeta=D/m,\quad k=\lceil\log_2(4m)\rceil,\qquad
+L=L_0+\lceil\log_2(2m/(r_\circ\delta))\rceil .
+\]
+Here $L_0$ is a sufficiently large absolute integer; $L=O(\log\kappa)$.
+Integer log ceilings here and below use doubling and
+comparisons. Products of loop bounds can use nested counters; integer
+parameters can also be built as reals by additions. All norms are Euclidean
+unless indicated. Square roots, matrix logarithms and exponentials in
+proofs are not primitives of the algorithm.
+
+\subsection{The ellipsoid formulation of Lewis weights}\label{origin}
+Let $S=\diag(s)$ be the diagonal matrix of positive slacks. For the
+moment let $P$ denote the slack-scaled constraint matrix. The following
+identity relates the weight formulation of the Lewis barrier
+\cite[Section~5, (5.1) and Lemma~22]{LS19:arxiv} to the determinant
+maximization of Cohen and Peng \cite[Lemma~4.1]{CP15:conf}. We use the
+unconstrained matrix formulation of Gribling, Sidford and Zhang
+\cite[Lemmas~7--8, arXiv version]{GSZ26:conf}; see also
+\cite[Section~1.3.2, (1.6)]{SZ26:arxiv} for the LP barrier.
+
+\begin{lemma}[Two forms of the unregularized barrier]\label{lewis}
+Let $P$ have full column rank $D$ and nonzero rows $p_i^\top$.
+Set $p=2k$, $\alpha=1-1/k$ and $W=\diag(w)$. Then
+\[
+ \max_{w>0}\left\{\tfrac12\log\det(P^\top W^\alpha P)
+                  -\tfrac\alpha2\sum_i w_i\right\}
+ =\min_{N\succ0}\left\{-\tfrac12\log\det N+
+        \tfrac1{2k}\sum_i(p_i^\top Np_i)^k\right\}-\tfrac D2 .
+\]
+At the optima, $N=(P^\top W^\alpha P)^{-1}$, and the coordinates
+$w_i=(p_i^\top Np_i)^k$ are the $\ell_p$ Lewis weights of $P$.
+\end{lemma}
+In the notation of \cite[(4), (8)]{GSZ26:conf}, take $A=P$, $M=N$,
+$n=D$, and substitute $v_i=w_i^\alpha$ in the vector objective.
+The two sides of Lemma~\ref{lewis} are $-\min F_{\rm vec}/2$ and
+$(\min F_{\rm mat}-D)/2$, respectively. This is the cited identity;
+equivalently, the optimizing ellipsoid has
+largest determinant subject to $\sum_i(p_i^\top Np_i)^k\le D$.
+
+\paragraph{Geometry.}
+For a row of slack $s_i$ and normal $\tilde a_i$, take $p_i=\tilde a_i/s_i$
+and $q_i=p_i^\top Np_i$.
+Then $\sqrt{q_i}$ is the reach of the ellipsoid in the direction
+of the plane divided by the distance to the plane. At $q_i=1$ it
+touches the plane; at $q_i=1/4$ it reaches halfway.
+Moving the plane outward decreases $q_i$ at fixed $N$.
+Minimizing further in $N$ can only help. In particular, no subsequent
+maximization over separately stored weights can undo this decrease.
+
+\paragraph{Regularization.}
+Add $\zeta q_i/2$ to the row penalty to give the shape derivative a
+positive coefficient even for small $q_i$. Add $-\zeta\log s_i$ to
+give the point derivative a positive weight. Since
+$\partial q_i/\partial\log s_i=-2q_i$ at fixed shape, the two
+coefficients are
+\[
+ v_i=\zeta+q_i^{k-1},\qquad
+ w_i=-\frac{\partial}{\partial\log s_i}
+ \left(-\zeta\log s_i+\frac{\zeta q_i}{2}+\frac{q_i^k}{2k}\right)
+ =\zeta+q_iv_i .
+\]
+The floor $\zeta=D/m$ is fixed even as rows disappear, so the total
+floor is at most $D$. At exact shape stationarity $q_iv_i$ is the
+leverage score of row $i$ of $\diag(v)^{1/2}P$, and these scores
+sum to $D$. But in general $v_i\ne w_i^{1-2/p}$. We call the
+resulting $w_i$ \emph{polynomial weights}; we do not assume a Lewis
+fixed point during the algorithm.
+
+There is also an interpretation in the notation of generalized Lewis
+weights \cite[Definition~1.7 and Lemma~2.13]{JLLS24:conf}. For the
+radial penalty $\varphi(t)=\zeta t^2/2+t^{2k}/(2k)$ the associated
+loss is $t\varphi'(t)=\zeta t^2+t^{2k}$. At exact stationarity,
+$N=(P^\top\diag(v)P)^{-1}$ and the loss at $\sqrt{q_i}$ is $v_iq_i$.
+Thus $v$, rather than $w$, gives their exact weights at scale one.
+The estimates below must hold away from stationarity as well.
+
+\section{The Phase I potential and its dual certificate}
+\subsection{The lifted problem and the derivatives}
+We maintain an interior point for a bounded version of Phase~I.
+Two extra faces bound the last coordinate and make the initial center
+easy to compute. Let
+\[
+ h=L^{-6},\qquad \nu=L^{-2},\qquad B=10^6D^2/h,\qquad s_{\max}=10^6 B/h.
+\]
+Here $h$ controls the step size and $\nu$ the accuracy of the spectral
+test. We will use $k^2h=o(\nu)$ and $\nu\log(DL^{30})=o(1)$.
+
+Use $z=(x,\theta)$ in the open box $(-1,1)^d\times(-B,3B)$.
+Its $2D$ rows are permanent. Each input row has slack
+$a_i^\top x+\theta-b_i$; while processing a deletion this slack may be
+increased by a nonnegative offset. Write all present slacks as
+$s_i=\tilde a_i^\top z-\tilde b_i$, indexed by $J$. The algorithm may
+defer removing a deleted row from $J$, but it must immediately
+stop using that row in its dual certificate.
+In particular $\tilde a_i=(a_i,1)$ for processed inputs and the
+permanent normals are the signed coordinate vectors. Relaxation
+decreases $\tilde b_i$ and never changes $\tilde a_i$. Store a nonsingular
+$D\times D$ matrix $C$ and a multiplier $\tau>0$. Write $N=CC^\top$.
+
+Let $\widetilde A$ have rows $\tilde a_i^\top$, $i\in J$, and write
+$A_z=S^{-1}\widetilde A$ for the matrix $P$ of
+Lemma~\ref{lewis}. The permanent faces ensure full column rank.
+The rows of $A_zC$ determine both derivatives.
+Define, for each present row,
+\[
+ u_i=C^\top \tilde a_i/s_i,\quad q_i=\|u_i\|^2,\quad
+ v_i=\zeta+q_i^{k-1},\qquad \omega_i=q_i v_i,\quad w_i=\zeta+\omega_i.
+\]
+
+Write $V=\diag(v)$, $W=\diag(w)$ and $e$ for the last coordinate vector.
+We abbreviate $\omega(q)=\zeta q+q^k$, $w(q)=\zeta+\omega(q)$,
+and $v(q)=\zeta+q^{k-1}$. Define
+\begin{align*}
+ H&=\sum_i v_i u_i u_i^\top,\qquad X=H-I,\qquad
+ g=\tau C^\top e-\sum_i w_i u_i,\\
+ F&=\tau\theta-\tfrac12\log\det N+
+ \sum_i\left[\phi(\log q_i)+\zeta\log(s_{\max}/s_i)\right],
+ \qquad \phi(y)=\tfrac12\zeta e^y+\tfrac1{2k}e^{ky}.
+\end{align*}
+Thus $H=C^\top A_z^\top V A_z C$ and $g=C^\top\nabla_z F$.
+Unlike the negative gradient in the incremental draft, $g$ points
+uphill in these coordinates. Along $N(t)=C\exp(t\Gamma)C^\top$ for symmetric
+$\Gamma$, the matrix derivative at zero is $\tr(X\Gamma)/2$.
+Indeed $\phi'(\log q_i)=\omega_i/2$ and the differential of
+$\log q_i$ in the combined direction $(Cp,\Gamma)$ is
+$u_i^\top\Gamma u_i/q_i-2u_i^\top p$. The log determinant contributes
+$-\tr\Gamma/2$. Only $z,C,\tau$ and row data need to be stored; neither
+$N$ nor the value of $F$ is evaluated. Preserving the particular
+factor $C$ matters: replacing it by another square root of the same
+matrix can rotate every $u_i$.
+
+\paragraph{Accuracy of the point and factor.}
+Call a state safe if $\op{X}\le1/4$ and $\|g\|\le 1/1000$.
+Throughout, tests and reports are only needed at positive slacks.
+The matrix of rows $\sqrt{v_i}u_i^\top$ has Gram matrix $H$.
+We distinguish the row mass $\omega_i$ from its leverage score.
+At a safe state its $i$th leverage score $v_i u_i^\top H^{-1}u_i$ lies between $4\omega_i/5$ and $4\omega_i/3$.
+The certificate needs the corresponding conditioning with $w_i$ instead of $v_i$.
+
+\begin{lemma}[Weight and matrix bounds]\label{frame}
+When $\op{X}\le1/4$,
+\[
+ \omega_i\le5/4,\quad q_i\le2,\quad w_i/4\le v_i\le 3w_i,\quad
+ \mathcal W=\sum_iw_i\le 3D,\qquad
+ \tfrac14 I\preceq M=\sum_i w_i u_i u_i^\top\preceq5I .
+\]
+Here $M=C^\top A_z^\top W A_z C$. Also $\|C\|_F\le 10B\sqrt D$.
+\end{lemma}
+\begin{proof}
+Each rank-one summand has eigenvalue $\omega_i$, and $q_i^k\le\omega_i$.
+Use $w_i=\zeta+q_i v_i$ and, for $q_i<1/2$,
+$q_i^{k-1}\le 1/(2m)\le\zeta$; otherwise $v_i\le 2w_i$.
+In particular $\mathcal W=|J|\zeta+\tr H\le D+5D/4$ and
+$H/3\preceq M\preceq4H$. Use a box row of slack at most $4B$
+for each row norm of $C$.
+\end{proof}
+
+\subsection{A certificate that tolerates deleted rows}
+The usual near-center dual recovery for a logarithmic barrier
+\cite[Section~11.2 and Exercise~11.9]{BV04:book} suggests freezing
+the current weights. Setting $y_i=w_i/s_i$ would give the desired dual equality at exact
+stationarity. The next lemma corrects these coefficients for both
+gradient error and rows still present in the state but no longer
+allowed in the certificate.
+
+\begin{lemma}[Dual bounds]\label{dual}
+At a safe state, if $Z\subset J$ has weight at most $10h$, there are
+positive $y_i$ on $J\setminus Z$ satisfying
+\[
+ \sum y_i \tilde a_i=\tau e,\qquad
+ \tfrac12w_i\le y_i s_i\le\tfrac32 w_i.
+\]
+Consequently any feasible $z'$ for those rows has
+$\tau(\theta-\theta')\le5D$.
+At safe states with $\theta\ge0$,
+all present slacks are at least $\zeta/(2\tau B+10D)$.
+\end{lemma}
+\begin{proof}
+Subtract the $Z$ terms from $M$ to obtain
+$M'\succeq (1/4-20h)I\succeq I/5$ since $q_i\le2$.
+Apply one weighted Newton correction in factor coordinates on the
+remaining rows, namely $y_i s_i=w_i(1+u_i^\top (M')^{-1}(g+\sum_{j\in Z}w_j u_j))$.
+The correction inside the parentheses has magnitude at most
+$2\cdot 5(1/1000+20h)<1/2$. In fact
+\[
+ C^\top\sum_{i\notin Z}y_i \tilde a_i
+ =\sum_{i\notin Z} w_i u_i+M'(M')^{-1}
+ \left(g+\sum_{j\in Z}w_j u_j\right)=\tau C^\top e.
+\]
+Use invertibility of $C$ and $\sum_{i\notin Z}y_i s_i\le3\mathcal W/2$.
+Now $\sum y_i s_i(z')=\tau(\theta'-\theta)+\sum y_i s_i(z)$.
+For the slack bound take $Z=\varnothing$, $z'=(0,B)$ whose slacks
+are all at least one, so each $y_i\le\tau B+5D$.
+\end{proof}
+
+\subsection{Comparing distant states}
+
+We will use the same calculation twice.
+During restoration it bounds how far the shape derivative can drift.
+Across deletions we run it backwards to bound the variance of the gradient difference.
+The point and offsets interpolate linearly so the slacks do too; a multiplicative path for $N$ makes the log determinant linear.
+For two configurations with the same rows, start at $(z,C)$ and end at
+$(z',N')$. Keep $\tau$ fixed. Interpolate $z,\tilde b$ linearly, and take the
+matrix path above with $\Gamma=\log(C^{-1}N'C^{-\top})$. Write
+$R=\|C^{-1}(z'-z)\|$, $\rho_i=s'_i/s_i-1$,
+$\psi(x)=x-\log(1+x)$ and $D_\phi(y',y)=\phi(y')-\phi(y)-\phi'(y)(y'-y)$.
+Then
+\begin{align}
+ F'-F
+ &=g^\top C^{-1}(z'-z)+\tfrac12\tr(X\Gamma)+
+ \sum_i w_i(\tilde b_i'-\tilde b_i)/s_i+\mathcal B,\label{bid}\\
+ \mathcal B&\ge\sum_i\left[w_i\psi(\rho_i)+D_\phi(\log q_i',\log q_i)\right].\nonumber
+\end{align}
+By geodesic convexity \cite[Corollary~12, arXiv version]{SH15:journal}
+with the single nonzero column $\tilde a_i$, $\log(\tilde a_i^\top N(t)\tilde a_i)$
+is convex in $t$. Its nonnegative
+first-order remainder is multiplied by $\phi'(\log q_i)=\omega_i/2$.
+The $-2\log s_i$ part of $\log q_i$ gives $\omega_i\psi(\rho_i)$;
+the logarithmic barrier adds $\zeta\psi(\rho_i)$.
+If $\ell_i=(\tilde b'_i-\tilde b_i)/s_i\ge0$ for every $i$, then
+$\psi(\rho_i)+\ell_i\ge\psi(\rho_i+\ell_i)$.
+In this direction $\rho_i+\ell_i=u_i^\top C^{-1}(z'-z)$.
+For $\op{X}\le1/4$, summing and using
+$\psi(x)\ge x^2/(2(1+|x|))$ (integrate its derivative) gives
+\begin{equation}\label{rad}
+ \mathcal B+\sum_iw_i\ell_i\ge R^2/(8(1+2R)).
+\end{equation}
+\paragraph{Matrix distance.}
+For a chain of factor updates $C\gets C(I\pm hP)$ with rank-one
+orthogonal projectors $P$, the trace norm of $\Gamma$ between any endpoints
+is at most the sum of $2|\log(1\pm h)|$ over the updates.
+This is the triangle inequality for the congruence-invariant distance
+$\|\log(N^{-1/2}N'N^{-1/2})\|_*$
+\cite[Section~6.4, (6.34) and (6.37)]{B07:book}
+(take the limit of Schatten norms as the exponent decreases to one).
+The relative
+matrix in factor coordinates is orthogonally similar to the one in
+this formula. For one step its sole nonunit eigenvalue is $(1\pm h)^2$.
+In particular $|\tr(X\Gamma)|\le\op{X}\|\Gamma\|_*$, where $\|\cdot\|_*$
+denotes trace norm, even when the endpoint matrices do not commute.
+
+\section{Restoring the center and the ellipsoid}\label{sec:dec:restore}
+\subsection{Approximate stationarity}
+We alternate two operations. Holding the ellipsoid fixed, we recenter
+the point by gradient descent. Once the point is centered, we change
+the shape in a direction in which the Gram matrix differs nearly maximally from the identity.
+Such a change may move the center, so we recenter before choosing
+another direction. This section bounds the drift over an entire
+sequence of such alternations.
+An \emph{elementary change} is an external action on the numerical
+state, a point step, or a factor step. A deletion that merely changes
+which removals are deferred is not an elementary change. A \emph{report}
+is internal to the algorithm and distinct from an answer to the adversary.
+The required reports are $\widehat g$ within $\eta=h/(10^5k)$ in Euclidean norm,
+and a spectral report of $\beta=\op{X}$ within $\nu$ together with a
+nonzero vector whose absolute Rayleigh quotient for $X$ is at least
+$\beta-\nu$ and its correct sign whenever $\beta>2\nu$.
+
+The deterministic proofs from here through Section~\ref{sec:dec:schedule} fix an execution in which every requested report meets its tolerance and the table bounds of Lemma~\ref{table} hold.
+Lemma~\ref{lem:dec:success} proves the probability bound for these requirements on valid prefixes.
+We call a state centered if $\|g\|\le h$, $\beta\le1/32+\nu$.
+
+\paragraph{Actions.}
+From a centered state do one of the following, then restore:
+\begin{enumerate}
+\item remove rows of total weight at most $10h$, or one row with $q_i\le h^2$;
+\item increase one slack by the fraction $h/k$ by changing its offset;
+\item multiply $\tau$ by $1+h/(100D)$.
+\end{enumerate}
+Algorithm~\ref{restore} restores both tests after an action.
+\textsc{Record} checks $\theta\le0$ first; on success it ends the
+numerical algorithm and outputs $x$ now and forever. Otherwise it
+advances the history by one index, refreshes the table, saves the
+state and returns its estimated gradient. The order matters: a
+terminal step requires neither a new estimate nor an endpoint bound.
+
+\begin{algorithm}[ht]
+\caption{Restore after one external action}\label{restore}
+\begin{algorithmic}[1]
+\Require A centered state, one of the three actions above and access to the gradient and spectral reports
+\Ensure A restored state or termination with a feasible point
+\Procedure{Restore}{$\text{action}$}
+  \State Apply the action
+  \State $\widehat g\gets\Call{Record}{}$
+  \Loop
+    \While{$\|\widehat g\|^2>h^2/4$}
+       \State $z\gets z-C\widehat g/(100k)$
+       \State $\widehat g\gets\Call{Record}{}$
+    \EndWhile
+    \State $(\widehat \beta,y,\chi)\gets\Call{Spectrum}{}$ \Comment{$y\ne0$, signed direction $\chi\in\{-1,1\}$}
+    \If{$\widehat \beta\le1/32$} \State \Return \EndIf
+    \State $C\gets C-h\chi(Cy)y^\top/(y^\top y)$
+    \State $\widehat g\gets\Call{Record}{}$
+  \EndLoop
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+The factor update is $C\gets C(I-h\chi P)$ with
+$P=yy^\top/(y^\top y)$. It preserves nonsingularity. On a step,
+$\beta\ge1/32-\nu>2\nu$ so the sign guarantee applies. On return,
+$\|g\|\le h/2+\eta$ and $\beta\le1/32+\nu$. Neither conclusion requires
+forming a dense Hessian.
+
+\subsection{Descent and spectral control}
+\begin{lemma}[Local estimates]\label{local}
+An action or factor step from $\|g\|\le h,\ \beta\le1/8$ leaves
+$\|g\|=O(kh)$ and changes $\beta$ by $O(kh)$. The following point-centering
+uses $O(k\log L)$ steps, changes $\beta$ by $O(k^2h)$ in total, and stays
+safe. Each point step decreases $F$ by at least $c h^2/k$ for an
+absolute $c>0$. A factor step at norm $\beta$ decreases $F$ by at least
+$h(\beta-\nu-O(kh))$. Both types decrease it by at most $O(1)$.
+\end{lemma}
+\begin{proof}
+Removal subtracts norm at most $\sum\omega_i$ from $H$ and changes
+$g$ by at most $\sum w_i\sqrt{q_i}$ over the removed rows.
+These are $O(h)$ by the mass test; for a single row passing only
+the length test, use $\omega_i=q_i v_i=O(h^2)$ and $w_i=O(1)$.
+For one slack change $u_i$ scales inversely; $v_i,w_i$ change by
+relative $O(h)$ because their log slopes in $q$ are at most $k$.
+For a $\tau$ change use $\|\tau C^\top e\|\le h+2\mathcal W$.
+For a factor step write $P=pp^\top$, $\|p\|=1$, and vary the signed
+step $t$ in $C(I+tP)$, $|t|\le h$. Then
+$q_i(t)-q_i=(2t+t^2)(p^\top u_i)^2$.
+The relative changes of $v_i,w_i$ are $O(kh)$, hence by congruence
+$\op{{H(t)-H}}=O(kh)$. More precisely,
+\[
+ |w_i(t)-w_i|\le O(kh)v_i(p^\top u_i)^2
+\]
+by differentiation of the two monomials. Their sum is $O(kh)$.
+Use $g(t)=(I+tP)(g-\sum_i(w_i(t)-w_i)u_i)$.
+Integrating $dF/dt=p^\top X(t)p/(1+t)$ proves the decrease bounds.
+
+In fixed factor coordinates the point Hessian equals
+$\sum_i(w_i+2q_i w'_i)u_i u_i^\top$, between $I/4$ and $15k I$
+while $\beta\le1/4$. On a point segment of length $a$ in those coordinates,
+starting at $\beta\le 1/5$, slacks change relatively by at most $2a$;
+for $ka=o(1)$ the change in $H$ is $O(ka)$ by the same log slopes.
+Thus for $\|g\|=O(kh)$ the full step is feasible and has these Hessian
+bounds. Apply the gradient contraction of \cite[Lemma~12(1)]{LSW15:conf}
+to $p\mapsto F(z+Cp)+(\widehat g-g)^\top p$, holding the other
+variables fixed, with metric $I$, lower bound $1/4$ and upper bound
+$100k$. The gradient at zero is $\widehat g$. Removing the linear
+perturbation gives
+$\|g^+\|\le(1-1/(400k))\|g\|+2\eta$.
+While the test fires, $\|g\|\ge0.49h$, hence the contraction factor
+is at most $1-1/(500k)$. This gives the claimed count and total
+length $O(kh)$ by geometric summation.
+In detail, Taylor's formula bounds the point decrease below by
+\[
+ \frac{\|\widehat g\|^2-\eta\|\widehat g\|}{100k}
+ -\frac{15k}{2}\frac{\|\widehat g\|^2}{(100k)^2}
+ \ \ge\ \frac{\|\widehat g\|^2}{200k}.
+\]
+Convexity gives the upper bound $\|g\|\|\widehat g\|/(100k)=O(1)$.
+These estimates bootstrap: up to the first
+possible exit from $\beta\le1/5$ the accumulated drift including the
+last segment is $O(k^2h)=o(1)$, ruling out exit.
+\end{proof}
+
+Adding the local spectral drift over a long restoration would not
+give a dimension-independent bound. Instead, compare the progress
+of each \emph{suffix} of the restoration with the linear prediction
+at its first point-centered state. The nearly maximal Rayleigh
+quotient in the factor step is important: a fixed multiplicative loss
+would not give the additive error in the next proof.
+
+\begin{lemma}[Suffix control]\label{suffix}
+In a restoration, for any prefix of at most $DL^{30}$ elementary
+steps, all factor steps start with $\beta\le1/8$, and all report states
+are safe.
+\end{lemma}
+\begin{proof}
+Number point-centered spectral tests starting at zero, writing $\beta_i$
+for their true norms. Before the first possible violation, including
+the test that would violate the bound, consecutive $\beta_i$ differ by
+$O(k^2h)$, and $\beta_0\le1/32+\nu+O(k^2h)$ by Lemma~\ref{local}.
+For $i<j$ among these tests, apply \eqref{bid} forward from $i$ to $j$.
+Rows, offsets and $\tau$ are fixed. By \eqref{rad}, the point term plus
+the remainder is at least $-O(h^2)$: minimize
+$-hR+R^2/(8(1+2R))$ separately below and above one.
+The trace norm bound gives
+\[
+ h\sum_{\ell=i}^{j-1}(\beta_\ell-\nu-O(kh))
+ \le F_i-F_j\le O(h^2)+(j-i)h(1+O(h))\beta_i.
+\]
+Thus each suffix average ending at $j-1$ is at most its first
+term plus $O(\nu+kh)$. Applying the last-iterate inequality of
+Orabona as stated in \cite[Lemma~10]{SK26:arxiv} to the nonnegative
+sequence $\beta_0,\ldots,\beta_{j-1}$ gives
+\[
+ \beta_{j-1}\le \beta_0+O(\nu+kh)\left(1+\sum_{\ell=1}^{j-1}1/\ell\right).
+\]
+Since $\log j=O(L)$, even $\beta_j<1/8$. This rules out the violation;
+the local estimates cover the intermediate reports.
+\end{proof}
+
+\section{The decremental algorithm}\label{sec:dec:schedule}
+The algorithm defers deletions of small total weight and moves a
+heavy plane outwards before removing it. Both ideas have precedents.
+Cutting-plane algorithms drop selected light constraints
+\cite[Lemma~18]{LSW15:conf}, \cite[Lemma~A.1]{JLSW20:conf}.
+Liu et al.\ \cite[Section~5, proof of Theorem~2 and Lemmas~5.1, 5.3]{LPTWY25:arxiv}
+implement matrix row deletions by repeated halvings and group them
+by regularized leverage. Here the adversary chooses the row, and
+the matrix changes even between two relaxations of that row.
+Lemma~\ref{dual} allows us to defer an update without using a deleted
+constraint in the certificate. Lemma~\ref{count} pays for both the
+expansion of the feasible set and the ensuing recentering.
+\subsection{A starting state with diagonal factor}\label{sec:dec:init}
+At $z=(0,B)$ use $C=\diag(\alpha_x,\ldots,\alpha_x,\alpha_\theta)$, with $\alpha_x,\alpha_\theta>0$. Choose $\alpha_x$ to make
+$2\omega(\alpha_x^2)=1$ to additive error $1/1000$. Choose $\alpha_\theta$ so
+\[
+ \sum_{i:\,\tilde a_{i,D}\ne0}\omega(\alpha_\theta^2/s_i^2)=1
+\]
+to the same tolerance (here $|\tilde a_{i,D}|=1$).
+Use bisection on $[0,1]$ and $[0,2B]$, respectively:
+both increasing functions bracket one, and their derivatives are
+bounded by $O(mk\,16^k)$ since $s_i\ge B/2$ in the second search.
+Hence $O(L)$ rounds suffice, stopping when the tested value differs
+from one by at most $1/1000$. In particular $\alpha_x>1/4$.
+Compute true weights and take $\tau=\sum_{\rm input} w_i/s_i$;
+the permanent last-coordinate pair cancels in $g$.
+
+For detail on the perturbation due to the first $d$ coordinates of
+the input rows, put $q_i^0=\alpha_\theta^2/s_i^2$ on the last-coordinate rows.
+Then $0\le q_i-q_i^0\le4/B^2$ and
+$\sum v(q_i^0)=O(D)$ on these rows by the small/large split in
+Lemma~\ref{frame} (which for $v\le3w$ needs no upper bound on $q$).
+On $[0,1/2]$, $|v'|\le4k\zeta$, and above $1/2$ the log derivative
+in $q$ is at most $2k$ in ordinary distance. Thus
+$v(q_i)=v(q_i^0)(1+O(k/B^2))$.
+The input first-coordinate blocks of $H$ have total trace $O(D/B^2)$,
+the cross block norm is $O(D/B)$ by Cauchy--Schwarz, and the last
+diagonal entry changes by $O(k/B^2)$. Consequently $\beta<1/100$ and
+$\|g\|\le 6D/B<h$. This is a centered state with
+$\zeta/(2B)\le\tau\le6D/B$: there is at least one processed input,
+of slack at most $2B$, and all input slacks are at least $B/2$.
+It costs $\ot(mD+D^2)$, using diagonal
+quadratic forms and ordinary scalar powers.
+
+\subsection{Batching deletions and answering queries}
+At a centered state use a table $w_i\le\bar w_i\le 4w_i$ constructed
+in Section~\ref{sec:dec:tracking}. Algorithm~\ref{online} describes the stream after
+Lemma~\ref{normalize}. Keep a set $Z$ of deleted labels whose
+removal from $J$ has been deferred, and maintain the sum of their
+table weights. Adding a label to $Z$ costs constant time. When
+the next deletion would bring the sum above $h$, process a
+\emph{batch}: remove $Z$ from $J$, restore the center if needed
+and then process the new row separately. The latter row might have
+large weight, so we increase its slack until it is safe to remove.
+
+\begin{algorithm}[ht]
+\caption{Decremental feasibility, with the stopping rule of Algorithm~\ref{restore}}\label{online}
+\begin{algorithmic}[1]
+\Require The processed rows of Lemma~\ref{normalize}, margin $r_\circ$, and an online sequence of deletions
+\Ensure An initial answer and an answer after every deletion
+\Procedure{Answer}{}
+  \While{$\tau(\theta+r_\circ)<8D$}
+    \State \Call{Restore}{$\tau\gets(1+h/(100D))\tau$}
+  \EndWhile
+  \State Output \nb
+\EndProcedure
+\State Initialize as in Section~\ref{sec:dec:init}; $Z\gets\varnothing$; build table and exact root gradient
+\State \Call{Answer}{}
+\For{each new deletion $i$ of a processed row}
+  \If{$\sum_{j\in Z}\bar w_j+\bar w_i\le h$}
+    \State $Z\gets Z\cup\{i\}$; output \nb
+  \Else
+    \If{$Z\ne\varnothing$}
+      \State \Call{Restore}{remove $Z$}; $Z\gets\varnothing$
+    \EndIf
+    \Loop
+      \State Compute $s_i,q_i,w_i$ exactly at the current state
+      \If{$w_i\le h$ or $q_i\le h^2$}
+        \State \Call{Restore}{remove $\{i\}$}; \textbf{break}
+      \EndIf
+      \State \Call{Restore}{$\tilde b_i\gets \tilde b_i-hs_i/k$}
+    \EndLoop
+    \State \Call{Answer}{}
+  \EndIf
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\begin{lemma}[Validity of the answers]\label{lem:dec:answers}
+Under the stated report guarantees, every answer of Algorithm~\ref{online} is valid, including a point returned during restoration.
+\end{lemma}
+\begin{proof}
+Between batches neither the table nor the numerical state changes.
+Thus $Z$ has true weight at most $h$ until its removal, and the
+test $\tau(\theta+r_\circ)\ge8D$ remains valid after every deferred
+deletion. At any \nb\ answer the input rows in $J\setminus Z$ are
+exactly the live processed rows with their original offsets.
+Lemma~\ref{dual} applied to $J\setminus Z$ excludes a feasible lift
+with $\theta'=-r_\circ$: that point
+would have $\tau(\theta-\theta')\ge8D$, exceeding $5D$.
+By Lemma~\ref{normalize} this proves correctness of \nb. If
+$\theta\le0$, then $a_i^\top x-b_i>-\theta\ge0$ on every live
+processed row, even mid-restoration. Only rows already deleted by
+the adversary can have a relaxed offset.
+\end{proof}
+
+\subsection{The number of steps}
+In the decremental flow algorithm of \cite[Lemma~6.12]{BCKLM24:conf},
+updates do not increase a dual potential. Here relaxing or dropping
+a row likewise decreases the potential at fixed multiplier. We must
+also bound how often the multiplier increases, and how often an
+arbitrarily small decrease can trigger a restoration.
+\begin{lemma}[Count and local cost]\label{count}
+Before termination there are fewer than $DL^{30}$ actions and
+point and factor steps combined. At every nonterminal report state
+$\tau\theta\le 20D$, $\tau\le20D/r_\circ$, and $s_i\le s_{\max}/2$.
+Between successive such states across one elementary change,
+$|F'-F|=O(L)$.
+\end{lemma}
+
+\begin{proof}
+\emph{Range of the state.}
+Work up to the count cutoff, so Lemma~\ref{suffix} applies.
+The multiplier is increased only from $\tau(\theta+r_\circ)<8D$,
+so the upper bound on $\tau$ holds and the total number of
+increases is $O(DL/h)$ by the initial lower bound.
+Following the last increase, compare to the point just before
+that increase, or to the initial point if none. It is still feasible
+for the present rows, since offsets have only decreased. Its height
+$\theta'$ has $\tau\theta'\le 8D(1+h/(100D))$ in the first case
+and $\tau\theta'\le6D$ in the second. Lemma~\ref{dual} gives
+$\tau\theta\le20D$.
+Before any slack increase $q>h^2$, so $s_i<\|C\|_F\sqrt2/h$.
+For input rows the sharper bound $\|C^\top \tilde a_i\|\le
+ 2\sqrt d+6B$ follows from the permanent rows (use the nearer
+box face in each coordinate). Variation of $\tilde a_i^\top z$ inside
+the box is at most $2\sqrt d+4B$.
+Thus even after the last increase, or with no increase, $s_i\le s_{\max}/2$.
+
+\emph{Total decrease.}
+Every row removal drops at least $w_i/(2k)$ from $F$, since the
+row term is
+$\zeta\log(s_{\max}/s_i)+\zeta q_i/2+q_i^k/(2k)$ and
+$\log(s_{\max}/s_i)\ge\log 2$.
+Every slack increase drops at least $hw_i/(4k)$, integrating
+$w_i$ against log slack (weight stays above half its initial value).
+All increases are on rows of weight greater than $h$.
+A multiplier action costs at most $h$ in potential increase,
+since the change equals $h\tau\theta/(100D)$ before restoration.
+By Lemma~\ref{dual}, $\log(s_{\max}/s_i)=O(L)$, so the drop from
+one removal action is $O(L)$ by its total weight; a slack increase
+costs $O(1)$ in absolute value. Lemma~\ref{local} covers internal steps.
+The initial potential is $O(DL)$: the row powers sum to $O(D)$,
+and $\alpha_\theta$ is bounded below by $1/10$ since at $\alpha_\theta=1/10$ the second
+bisection sum is at most $2m\zeta/B^2$.
+The potential is bounded below by $-O(DL)$ at nonterminal states
+by Lemma~\ref{frame}, positive row terms and $\theta>0$.
+Ignore a possible last terminating point step.
+Thus total decreases are $O(DL)$, bounding point and factor
+steps and slack increases by $O(DLk/h^2)$. In particular a factor
+step costs at least $h/64$ of decrease by its triggering test and
+Lemma~\ref{local} for sufficiently large $L_0$.
+
+At the start of a batch either the true weight of $Z$ or the
+new row weight exceeds $h/8$, since $\bar w_i\le4w_i$.
+In the former case charge its removal. In the latter, if the
+weight drops below $h/16$ during the old-set restoration,
+there was at least one point or factor step since removing
+other rows alone cannot change it. Charge one such step.
+Otherwise charge either the new removal of weight at least
+$h/16$ or the first slack increase. These charges do not overlap
+between batches. Each batch has at most two removal actions;
+allow one unfinished batch. The resulting $O(DLk/h^2)$ total
+is strictly below the cutoff, proving the assertion by truncation.
+\end{proof}
+
+\section{Gradient maintenance in factor coordinates}\label{sec:dec:history}
+Index all states by elementary changes, including external actions,
+omitting changes to $Z$ alone. The initial state has
+index zero. No terminal state needs a gradient. The quantity to
+estimate on an interval $(a,t]$ is
+\[
+ g_t-g_a=\tau_t C_t^\top e-\tau_a C_a^\top e
+ -\sum_{i\in J_a}(w_{ti}u_{ti}-w_{ai}u_{ai}),
+\]
+with missing contributions set to zero. This is not a difference
+of point gradients premultiplied by a \emph{common} factor.
+No old estimate will be multiplied by $C_t^\top C_a^{-\top}$;
+such a transfer could amplify old errors. The price is that the
+vector difference must now account for the rotation of the factor
+as well as changes of slack and weight.
+
+\paragraph{Relation to incremental gradient maintenance.}
+We use the incremental draft's Algorithm~3 and Section~6.4 for the
+history, with identity transfer. Its Definition~6.1 and
+Lemmas~6.3--6.4 couple sparse experiments, and Theorem~6.15 bounds
+their cost by endpoint motion. The estimator there uses a projection
+matrix and measures error in a changing local norm. Its Theorem~6.24
+does not give an estimate for the polynomial weights here. Likewise,
+the leverage-score change bounds of \cite[Theorem~33]{LSW15:conf}
+and \cite[Theorem~5.1]{JLSW20:conf} do not control a rotation of $C$.
+
+For an interval of length $\ell$ we will need an unbiased estimate
+with mean squared error $\ot(1+\ell)$ at cost $\ot(m+D^2)$. We first
+bound the deterministic change of the scaled rows, then show how to
+estimate the sum without losing this bound to correlations between
+rows. Section~\ref{histsec} applies the history argument.
+
+\subsection{Movement of the scaled rows}
+
+We first bound the terms in the potential comparison, then separate the directions in which the factor changed from those in which only the slacks matter.
+
+\begin{lemma}[Endpoint bound]\label{budget}
+On a prefix satisfying the report guarantees, for nonterminal indices $a<t$ put $\ell=t-a$ and set $u_i=w_i=0$
+for absent rows. Then
+\[
+ E_{at}:=\sum_{i\in J_a}\max(w_{ai},w_{ti})\|u_{ti}-u_{ai}\|^2
+ \le O(L^2(1+\ell)).
+\]
+\end{lemma}
+\begin{proof}
+If $\ell\ge D$, then $E_{at}\le8(\mathcal W_a+\mathcal W_t)\le48D$ suffices.
+Otherwise $\tau_t/\tau_a\le(1+h/(100D))^\ell<2$.
+Apply \eqref{bid} from $t$ back to $a$ on the common rows,
+with $\tau=\tau_t$ and actual offsets. Then $\ell_i\ge0$.
+Add the omitted old row terms $Q$ at $a$, each at least
+$w_{ai}/(2k)$. In detail, write
+$\Gamma=\log(C_t^{-1}N_a C_t^{-\top})$, $p=C_t^{-1}(z_a-z_t)$ and
+$\ell_i=(\tilde b_{ai}-\tilde b_{ti})/s_{ti}$. Evaluating the earlier state at the
+later multiplier adds $(\tau_t-\tau_a)\theta_a$. Thus
+\[
+ F_a-F_t+(\tau_t-\tau_a)\theta_a
+ =g_t^\top p+\tfrac12\tr(X_t\Gamma)+
+ Q+\mathcal B+\sum_{i\in J_t}w_{ti}\ell_i .
+\]
+The total remainder
+$\mathcal E=Q+\mathcal B+\sum w_{ti}\ell_i$ satisfies
+\[
+ \mathcal E\le F_a-F_t+(\tau_t-\tau_a)\theta_a+R/1000+O(h\ell).
+\]
+Indeed $R=\|p\|$, and the trace term is bounded by the log-distance estimate.
+The multiplier correction is $O(\ell)$ since each increase is at
+most $2\tau_a h/(100D)$ and $\tau_a\theta_a\le20D$.
+By \eqref{rad}, $\mathcal E\ge R^2/(8(1+2R))$; for $R\ge1$ this absorbs
+$R/1000$ and for $R<1$ it is harmless. Summing the local
+$O(L)$ absolute change bound of Lemma~\ref{count} over $\ell$
+steps therefore gives $\mathcal E=O(1+L\ell)$.
+
+Removed rows cost $O(k\mathcal E)$. On common rows with either weight more
+than twice the other,
+the same bound follows from $D_\phi$. Indeed, for the two monomials
+with masses $\mu=\zeta q,q^k$ and exponents $j=1,k$, the divergence
+equals the sum of $(\mu_a-\mu_t-\mu_t\log(\mu_a/\mu_t))/(2j)$.
+Each is at least $(\sqrt{\mu_a}-\sqrt{\mu_t})^2/(2k)$ by
+$x-1\ge\log x$ applied to the square-root ratio. Add a constant
+coordinate $\sqrt\zeta$ and use the reverse triangle inequality
+to obtain $(\sqrt{w_a}-\sqrt{w_t})^2/(2k)$. In the indicated
+case the numerator is at least
+$(1-1/\sqrt2)^2\max(w_a,w_t)$ and $\|u_t-u_a\|^2\le8$.
+
+For the remaining rows the maximum is at most twice either weight.
+Let $P$ project onto the row space of $C_t-C_a$; its rank is
+at most $\ell$, by subadditivity of rank.
+On this subspace the contribution is at most
+$4\tr(P(M_a+M_t))\le40\ell$ by Lemma~\ref{frame}.
+On the orthogonal complement
+$(I-P)u_t=(s_a/s_t)(I-P)u_a$.
+The difference there has squared norm at most
+$8\min(1,|s_a/s_t-1|^2)$ by the uniform length bound.
+This is $O(\psi(s_a/s_t-1))$ and costs $O(\mathcal E)$ by \eqref{bid}.
+In total $E_{at}=O(k\mathcal E+\ell)$, as claimed since $k=O(L)$.
+\end{proof}
+
+\subsection{Estimating the weights with common random signs}
+For each of $k$ independent blocks draw $b_* = 16k^2$ independent
+sign vectors $\xi\in\{-1,1\}^D$. In block $j$ put
+$Q_j(u)=b_*^{-1}\sum_\xi(\xi^\top u)^2$. Use
+\[
+ Y(u)=\zeta+\zeta Q_1(u)+\prod_{j=1}^k Q_j(u),\qquad
+ e_i=Y(u_i)-w_i .
+\]
+The signs are shared by all rows at both endpoints of an interval.
+Missing rows have zero estimate, not $Y(0)=\zeta$.
+Write $q=\|u\|^2$ and $q'=\|u'\|^2$. Each $Q_j(u)$ has mean $q$; independence across blocks, not across
+rows, gives $\E Y(u)=w(q)$. A single block raised to the $k$th
+power would not have this property. The shared projections also
+mean that scalar variance bounds alone do not suffice for a sum
+of errors over the rows.
+
+\begin{lemma}[Shared noise]\label{noise}
+At a safe state and for any scalars $\gamma_i$,
+\[
+ \E(\sum \gamma_i e_i)^2\le O(1)\sum \gamma_i^2 w_i .
+\]
+Moreover $\|Y(u)\|_{L^2}\le O(w(q))$ and, with common signs
+on two present vectors of squared norm at most two,
+\[
+ \|Y(u)-Y(u')\|_{L^2}
+ \le O(k)\max(w(q),w(q'))\|u-u'\|.
+\]
+\end{lemma}
+\begin{proof}
+We use Hutchinson's variance identity
+\cite[Lemma~2.1]{AT11:journal} for symmetric matrices. Applied to
+$uu^\top$ it gives $\E(\xi^\top u)^4\le3\|u\|^4$ and
+$\|Q_j(u)\|_{L^2}\le(1+2/b_*)^{1/2}q$. Independence gives the
+size estimate. By Cauchy--Schwarz on the difference of squares,
+\[
+ \|Q_j(u)-Q_j(u')\|_{L^2}\le\sqrt3\|u-u'\|\|u+u'\|.
+\]
+Telescope the product and use independence across blocks,
+$(1+2/b_*)^k=O(1)$ and $\max(q,q')^{k-1}\le3\max(w(q),w(q'))$.
+
+For the joint bound let $U$ have columns $u_i$. For coefficients
+$\lambda_i$ independent of block $j$, condition on the coefficients.
+Applying the same identity to $U\diag(\lambda)U^\top$ gives
+\[
+ \operatorname{Var}\!\left(\sum_i \lambda_i Q_j(u_i)\,\middle|\,\lambda\right)
+ \le\frac{2}{b_*}\|U\diag(\lambda)U^\top\|_F^2
+ \le\frac{2\op H}{b_*}\sum_i \lambda_i^2 q_i/v_i .
+\]
+The second inequality factors out $UV^{1/2}$ on the left.
+In the telescoping expansion of the centered product, block $j$
+contributes $\sum_i \lambda_i(Q_j(u_i)-q_i)$ with
+\[
+ \lambda_i=\gamma_i q_i^{k-j}\prod_{s<j}Q_s(u_i),\qquad
+ \E \lambda_i^2\le O(1)\gamma_i^2 q_i^{2k-2}.
+\]
+Since $q_i^{k-1}\le v_i$ and $q_iv_i\le w_i$, its mean square
+is $O(\sum_i \gamma_i^2w_i/b_*)$. The same estimate holds for the
+linear part by taking $\lambda_i=\zeta \gamma_i$ and using $\zeta\le v_i$.
+The triangle inequality in $L^2$ now suffices since
+$(k+1)/\sqrt{b_*}=O(1)$.
+\end{proof}
+
+\subsection{Coupling the row samples}\label{paired}
+The next construction samples a row label once for both endpoints.
+Using separate draws could give nonzero sampling variance even for
+two identical states. All expectations in the lemma are over new
+randomness given the endpoints and their valid tables.
+
+\paragraph{One sampling rule for both reports.}
+For each desired probability $p_i\in(0,1]$, round up to the smallest
+power of four $\pi_i\ge p_i$. A specified string of $2j$ fair bits
+has probability $4^{-j}$. Draw independent indicators $B_i$ of
+means $\pi_i$, independent also of the signs used to estimate the
+weights. Omit rows of probability zero. For any vector or matrix
+contribution $d_i$, use $B_i d_i/\pi_i$. In particular we scale
+an outer product by $1/\pi_i$, not its generating row.
+
+Both applications have $p_i\ge\zeta$ on eligible rows, so successive
+divisions and comparisons take $O(mL)$ operations including the draws.
+Rounding costs less than a factor four in expected size. If
+$Z_{\rm samp}=\sum B_i$ and $\sum\pi_i\le U$, then
+\[
+ \E 2^{Z_{\rm samp}}=\prod_i(1+\pi_i)\le e^U,\qquad
+ \Pr[Z_{\rm samp}>2U+110L]\le 2^{-110L}.
+\]
+Abort on exceeding the specified cap; never redraw. All moment
+calculations below refer to the uncapped experiment. We count
+exceeding the cap as a separate failure, without conditioning the
+estimator on its sample size.
+
+\paragraph{Estimating a difference.}
+For $i\in J_a$ put $p_i=\min\{1,\max(\bar w_{ai},\bar w_{ti})\}$,
+setting a missing entry to zero. Use the preceding rule with
+cap $192D+110L$. Draw the signs of Lemma~\ref{noise} independently
+of the sample. On each selected row evaluate both terms of
+\[
+ d_i=Y(u_{ti})u_{ti}-Y(u_{ai})u_{ai}
+\]
+with the same signs and return
+\[
+ \tau_t C_t^\top e-\tau_a C_a^\top e-\sum_{i\in J_a} B_i d_i/\pi_i .
+\]
+The formula specifies the estimate, not the order of matrix products.
+We give the efficient evaluation below.
+
+\begin{lemma}[One paired experiment]\label{rep}
+For two safe recorded states with valid tables the uncapped experiment gives an unbiased estimate of $g_t-g_a$
+with expected squared Euclidean error $O(k^2 E_{at})$.
+With the stated cap the implementation costs $\ot(m+D^2)$.
+\end{lemma}
+\begin{proof}
+Write $w_i^{\max}=\max(w_{ai},w_{ti})$. We bound the variance from
+the signs first and then the additional variance from subsampling.
+In the full sketch sum split common rows according to which
+endpoint has greater weight (break ties toward $t$).
+On the subset with $w_{ti}\ge w_{ai}$ split its centered noise as
+\[
+ \sum_i e_{ai}(u_{ti}-u_{ai})+\sum_i(e_{ti}-e_{ai})u_{ti}.
+\]
+The first term has mean square $O(E_{at})$ by Lemma~\ref{noise}
+coordinatewise. The squared norm of the second term is at most
+$5\sum_i (e_{ti}-e_{ai})^2/w_{ti}$ since the matrix of columns
+$\sqrt{w_{ti}}u_{ti}$ has squared operator norm at most five.
+Here $w_{ti}=w_i^{\max}$, so the common-sign difference bound gives
+expectation $O(k^2 E_{at})$. Interchange the endpoints on the
+other subset. Removed rows contribute noise $-\sum e_{ai}u_{ai}$
+with mean square $O(\sum w_{ai}\|u_{ai}\|^2)$ over those rows.
+Combine all these bounds by the triangle inequality in $L^2$.
+
+Conditional on the signs the sum estimates the full row sum without bias.
+If $\pi_i<1$ then $\pi_i\ge w_i^{\max}$; otherwise the row contributes no sampling variance.
+The expectation of its conditional variance (trace of the covariance) is
+\[
+ \sum_i(1/\pi_i-1)\E\|d_i\|^2
+ \le \sum_i \E\|d_i\|^2/w_i^{\max}=O(k^2 E_{at}),
+\]
+since $\|d_i\|_{L^2}\le O(k) w_i^{\max}\|u_{ti}-u_{ai}\|$ by the
+size and difference bounds, including removals. Indeed on common
+rows split $d_i$ into $Y(u_{ai})(u_{ti}-u_{ai})$ and
+$(Y(u_{ti})-Y(u_{ai}))u_{ti}$, and use $\|u_{ti}\|\le2$.
+For a removal only $-Y(u_{ai})u_{ai}$ remains. Add the two
+mean-square bounds by the law of total variance.
+
+By Lemma~\ref{frame}, $\sum_i\pi_i\le16(\mathcal W_a+\mathcal W_t)\le96D$, where $\mathcal W_a,\mathcal W_t$ are the two total weights.
+This justifies the cap.
+For each sign vector
+precompute $C_a\xi,C_t\xi$ in $O(D^2)$; a sampled row then
+needs only dot products and its actual slacks at the two states.
+Never form $u_i$ individually: accumulate multiples of $\tilde a_i$
+with coefficients $Y/(\pi_i s_i)$ before applying each $C^\top$ once.
+\end{proof}
+
+\subsection{The dyadic history}\label{histsec}
+We recall the history rule to specify exactly which endpoint pairs
+are sampled. We use the incremental draft's Section~6.4 with
+$M_t=I$ in that paper's notation, exact distances and unit charge per change. The common
+selection and telescoping arguments are not rederived. For explicit
+fixed-norm statements see \cite[Lemmas~A.1 and A.5]{WZZLZFLL26:arxiv}.
+Only the accuracy part of the latter lemma is used.
+Let $T_{\max}=DL^{30}$ and $b_{\rm hist}=1+\lceil\log_2(T_{\max}+1)\rceil$.
+For $t>0$ clear the lowest set bit of $t$ to obtain its predecessor
+$a=a(t)=t-2^{v_2(t)}$, where $2^{v_2(t)}$ is the largest power of two
+dividing $t$. For instance, the estimate at $13$ uses the links
+$0\to8\to12\to13$. Use $K=c_0 L+1$ groups with $c_0$ a sufficiently large even constant.
+
+\begin{algorithm}[H]
+\caption{Gradient history after the table update at index $t>0$}\label{record}
+\begin{algorithmic}[1]
+\Require $\widehat g_0=g_0$ and its state, accuracy $\eta$, group size $s(\ell)$
+\Ensure An estimate $\widehat g_t$ or failure
+\State Save $z_t,C_t,\tau_t$, offsets, row membership and tables
+\State $a\gets t-2^{v_2(t)}$; $\ell\gets t-a$
+\For{$j=1,\ldots,K$}
+  \State $V_j\gets$ average of $s(\ell)$ fresh estimates of $g_t-g_a$
+\EndFor
+\State Choose the first $j$ with $\|V_j-V_i\|\le\eta/(16b_{\rm hist})$ for more than $K/2$ indices $i$
+\State If no such $j$ exists, abort; otherwise $\widehat g_t\gets\widehat g_a+V_j$
+\State Retain $t$ and its successive predecessors; discard the other saved states
+\State \Return $\widehat g_t$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{lemma}[Gradient history]\label{history}
+Suppose at each request, conditional on the history before the request,
+the uncapped group estimates are independent and satisfy
+\[
+ \E\|V_j-(g_t-g_a)\|^2\le\eta^2/(8192b_{\rm hist}^2).
+\]
+Except for a selection failure of probability at most $2^{-100L}$
+per request and any separately counted failures, the error is
+less than $\eta$ at every index. If $s(\ell)\le A_0(1+\ell)$,
+the first $T\le T_{\max}$ records use at most $KA_0(1+b_{\rm hist})T$
+experiments.
+\end{lemma}
+\begin{proof}
+This is the selection step of the incremental draft's Lemma~6.19
+with the identity metric, target $g_t-g_a$, depth $b_{\rm hist}$
+and tolerance $\eta$.
+For the fixed-norm version, apply \cite[Lemma~A.1]{WZZLZFLL26:arxiv}
+conditionally with radius $\eta/(32b_{\rm hist})$. The displayed
+second moment gives success probability at least $7/8$ per group by
+Markov's inequality. The lemma's first-majority rule (with exact
+squared distances) therefore succeeds to error at most
+$3\eta/(32b_{\rm hist})<\eta/(4b_{\rm hist})$ except with
+probability $2^{-100L}$.
+
+Use the binary decomposition in the proofs of the incremental
+draft's Lemmas~6.21--6.22, not their bounds for the insertion process.
+The accuracy statement of \cite[Lemma~A.5]{WZZLZFLL26:arxiv} applies
+with $M=T_{\max}$, exact anchor $g_0$, tolerance $\eta$ and
+interval error at most $\eta/(4b_{\rm hist})$. Its deterministic
+implication uses only a sequence of vectors and their differences;
+we count failures of individual intervals in Section~\ref{assembly}.
+Only the largest aligned interval ending at each index is needed; its
+predecessor is on the preceding chain. The same per-level accounting
+gives $\sum_{t\le T}(1+t-a(t))\le T(1+b_{\rm hist})$, proving the count.
+\end{proof}
+
+\paragraph{Application to the deletion stream.}
+The diagonal initial factor gives the exact $g_0$ in $O(m(D+k))$
+operations. Each nonterminal numerical change invokes
+Algorithm~\ref{record} once, after updating the table.
+Save offsets rather than all true slacks: only sampled or refreshed
+rows need their slacks evaluated. A snapshot costs $O(m+D^2)$.
+Use $s(\ell)=L^{30}(1+\ell)$ independent experiments from
+Lemma~\ref{rep} per group. By Lemmas~\ref{budget} and~\ref{rep}
+the conditional mean squared error of the average is at most
+\[
+ \frac{O(k^2L^2(1+\ell))}{L^{30}(1+\ell)}=O(L^{-26}).
+\]
+Since $(b_{\rm hist}/\eta)^2=O(L^{16})$, this meets Lemma~\ref{history}
+for sufficiently large $L_0$. By Lemma~\ref{count} there are
+$\ot(D)$ records and hence $\ot(D)$ experiments in total.
+The $O(DK^2)$ work per record for selection and the cost of the
+snapshots fit within the total gradient cost $\ot(mD+D^3)$,
+excluding table maintenance.
+
+\section{Tracking rows and estimating the shape derivative}\label{sec:dec:tracking}
+The gradient procedure reads only the sampled rows, but it needs probabilities for all rows.
+Recomputing them exactly at each change would lose the time bound.
+We adapt the threshold query of
+\cite[Lemma~33 and Corollary~37]{BLSS20:conf}. The dyadic reset
+schedule follows \cite[Algorithm~9 and Theorem~E.1]{BLLSSSW21:conf}.
+Here we must detect motion of an entire factor in addition to changes
+of a vector of slacks.
+The row tests return exact lists, so the signs of the search trees can remain private.
+The construction does not require an inverse maintenance data structure.
+For clarity all high probability primitives below
+can use failure probability $2^{-100L}$ per application by choosing
+the absolute repetition constants sufficiently large.
+
+\subsection{Detecting large changes with fair bits}
+Use the random-sign Johnson--Lindenstrauss transform
+\cite[Theorem~1.1]{A03:journal}, \cite[Lemma~32]{LSW15:conf}.
+For a fixed vector $x$, the average of $O(L/\alpha^2)$ independent
+$(\xi^\top x)^2$ estimates $\|x\|^2$ to relative error
+$\alpha\in(0,1/2]$ with the required probability. Zero is exact.
+We divide the sum by the number of projections rather than normalizing
+the signs.
+
+We give the implementation detail needed to get error $2^{-100L}$
+using only fair bits, rather than a fixed inverse polynomial in the
+number of rows as in \cite[Lemma~33]{BLSS20:conf}. It uses the binary tree of JL sketches from the proof of
+\cite[Lemma~6.2]{LPTWY25:arxiv}, with threshold traversal in place
+of sampling a single block.
+Maintain a scaled row matrix with rows $\gamma_i \tilde a_i^\top$. For a query
+$y,\lambda$ with $\lambda>0$, return exactly the indices satisfying
+$|\gamma_i \tilde a_i^\top y|\ge\lambda$. Use a balanced binary tree on the
+indices. At every node store independent signed sums of its scaled
+rows for the norm estimate with $\alpha=1/2$. Cost of construction
+is $\ot(mD)$ and of changing one scale $\ot(D)$ by updating ancestors
+using the saved signs. At a query apply the sums to $y$ to estimate
+subtree squared norms. Descend from a node only for estimate at
+least $\lambda^2/2$, testing visited leaves exactly. When the
+estimates are good every hit is found. At a given depth the
+expanded nodes are disjoint and each carries at least
+$\lambda^2/3$ squared mass. Thus the query costs
+\begin{equation}\label{tree}
+ \ot\left(D\left(1+\lambda^{-2}\sum_i \gamma_i^2(\tilde a_i^\top y)^2\right)\right).
+\end{equation}
+Output lists in index order; no intermediate estimates or timings
+are used by the caller. Reuse of these signs is justified below.
+
+\subsection{Maintaining approximate row weights}
+There are two independent costs to avoid. Computing $C^\top \tilde a_i$
+exactly for a single refreshed row can take $D^2$ operations, and
+even testing all rows by dot products can take $mD$ per change.
+Shared projections reduce the first cost to $\ot(D)$ per refreshed
+row after $\ot(D^2)$ shared work. The trees remove the second cost
+by testing entire groups before visiting individual rows.
+
+\begin{lemma}[Table]\label{table}
+At every safe state of the schedule one can supply
+$w_i\le\bar w_i\le 4w_i$ and $|\bar v_i/v_i-1|\le\nu/100$
+for present rows with total cost $\ot(mD^{3/2}+D^3)$,
+except for the failure events specified below.
+\end{lemma}
+\begin{proof}
+Use epochs of $\ell_0$ elementary changes where $\ell_0$ is the smallest
+power of two with $\ell_0^2\ge D$, found by doubling. Rebuild at the
+start, refreshing all rows. On a refresh store the exact slack
+$s_i^*$ and an estimate $q_i^*$ of $q_i$ with relative error
+$\lambda=L^{-8}$ by the same norm estimate: precompute $C\xi$
+for fresh signs shared by all rows refreshed at this index. This
+costs $\ot(D^2)$ per index plus $\ot(D)$ per row. Set
+$\bar w_i=2w(q_i^*)$, $\bar v_i=v(q_i^*)$. Force refresh on
+every offset edit and disable a row on removal.
+
+For each dyadic length $2^j\le \ell_0$ keep a tree for aligned
+intervals $(a,t]$ of that length within the epoch. At their start
+the scales are $\gamma_i=1/s_i^*$ for present rows and zero otherwise.
+Mask a row (set scale zero) for the rest of an interval when
+it is refreshed strictly inside or removed. At $t$, before
+ordinary refreshes, query every ending interval, using threshold
+$\lambda$ and the following vectors:
+\[
+ z_t-z_a,\qquad (C_t-C_a)\xi
+ \quad\text{for }O(L)\text{ independent fresh sign vectors}.
+\]
+Use enough signs for the squared norm primitive of accuracy
+$1/2$ for each row of the factor difference. Take the union
+of hits and forced refreshes. After refreshing, reset each
+ending tree for its next interval by updating only indices
+masked or changed since its start, keeping lists of those changes.
+On all other levels mask the refreshed rows. Removals can be
+processed before queries, and a row edited at $t$ can be masked
+immediately since it must refresh anyway. These rules cost
+$\ot(D)$ per removal or refresh in addition to initialization;
+copies of the starting $z,C$ at each level cost $\ot(D^2)$ per index.
+
+\begin{algorithm}[ht]
+\caption{One table update within an epoch, before recording the gradient}\label{refresh}
+\begin{algorithmic}[1]
+\Require Updated point, factor and edits at time $t$ within the epoch
+\Ensure A refreshed table and updated search trees
+\State $\mathcal R\gets$ labels whose offsets just changed
+\State Disable removed labels and $\mathcal R$ in all trees; log the changed scales
+\For{each level whose interval $(a,t]$ ends now}
+   \State $\mathcal R\gets\mathcal R\cup\Call{Hits}{z_t-z_a,\lambda}$ using this level's tree
+   \For{each fresh sign vector $\xi$ in the norm test for this interval}
+      \State $\mathcal R\gets\mathcal R\cup\Call{Hits}{(C_t-C_a)\xi,\lambda}$ using the same tree
+   \EndFor
+\EndFor
+\State Refresh the rows of $\mathcal R$ still present in $J$ using independent new projections
+\For{each level}
+   \If{its interval ends now}
+      \State Reset logged labels and $\mathcal R$ to the new scales (zero for removed rows)
+      \State Clear the log and save $z_t,C_t$ as the next starting point and factor
+   \Else
+      \State Disable $\mathcal R$ in this tree and log the changed scales
+   \EndIf
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+In Algorithm~\ref{refresh}, a hit in one level does not mask the
+row in another until all queries at this time finish. Membership
+flags and lists let the reset iterate only over changed labels;
+initializing such flags even by a full scan per index is affordable.
+At a boundary one can rebuild directly instead of querying intervals
+ending there. Coordinates of the factor and point use the same
+saved starting index at a level.
+
+\paragraph{Accuracy.}
+Since a row's last refresh, partition the elapsed interval into
+at most $2(1+\log_2 \ell_0)$ aligned dyadic intervals (take maximal
+contained intervals; at most two of each size since siblings
+merge). The row was enabled and missed every corresponding
+query if still stale. Hence
+\[
+ |s_i-s_i^*|+\|(C-C_{\rm refresh})^\top \tilde a_i\|
+ \le O(\lambda L)s_i^* .
+\]
+Indeed every projected difference was smaller than $\lambda s_i^*$
+and the norm estimate was at least half the true square.
+In particular, if $u_i^0=C_{\rm refresh}^\top \tilde a_i/s_i^*$, then
+\[
+ u_i-u_i^0=\frac{(C-C_{\rm refresh})^\top \tilde a_i}{s_i}
+          +\left(\frac{s_i^*}{s_i}-1\right)u_i^0 .
+\]
+Using $\|u_i^0\|\le2$ and the relative error at refresh gives
+$|q_i^*-q_i|=O(\lambda L)$.
+Both $v$ and $w$ have log derivative in ordinary $q$ bounded by
+$O(k)$ on $q\ge0$: split at $1/2$ as in initialization, or use
+the log slope above $1/2$. Thus the table accuracies follow.
+
+\paragraph{Cost.}
+To sum \eqref{tree}, on an enabled row the same stored slack
+is within a factor two of each pre-step slack throughout the
+interval by the just-proved invariant. For an interval of length
+$\ell$, Cauchy--Schwarz bounds the sum of squared scaled differences
+for its point and factor by
+\[
+ 4\ell\sum_{b=a}^{t-1}\sum_{i\in J_b}
+ \frac{(\tilde a_i^\top(z_{b+1}-z_b))^2+
+ \|(C_{b+1}-C_b)^\top \tilde a_i\|^2}{s_{bi}^2}.
+\]
+At each step the inner sum is $O(1/\zeta)$: apply
+$\sum_i u_i u_i^\top\preceq H/\zeta$ to the point direction
+in factor coordinates (norm at most one), or to the unit vector
+of the rank-one projector times $h$. Other actions contribute zero.
+By the upper side of the same norm estimate used for detection,
+the \emph{sum} over the $O(L)$ projected differences is at most
+$O(L)$ times the squared factor difference on each enabled row. Intervals of a length have disjoint interiors; lengths
+sum to at most $2\ell_0$. With $\ot(D)$ steps the total squared mass
+over queries is $\ot(\ell_0 D/\zeta)=\ot(\ell_0 m)$. Each hit costs at least
+$\lambda^2$ in that mass. There are $\ot(1+D/\ell_0)$ rebuilds,
+at most $m$ removals and $\ot(D)$ forced single-row edits.
+Thus the costs, in order of per-index work, rebuilding and individual
+rows (including tree traversal charged to squared mass), are
+\[
+ \ot\big(D(m+D^2)+(1+D/\ell_0)mD+(\ell_0 m+m+D)D\big)
+ =\ot(mD^{3/2}+D^3)
+\]
+since $\sqrt D\le \ell_0<2\sqrt D$. The $D^2$ part of a rebuild is
+already included in per-index work.
+\end{proof}
+
+\subsection{A spectral direction without an eigenvalue gap}
+\begin{lemma}[Spectrum]\label{spec}
+Given a valid table at a safe state, the spectral report costs $\ot(m+D^2)$
+with the stated high probability.
+\end{lemma}
+\begin{proof}
+
+Use the independent row rule of Section~\ref{paired}, now with fresh
+coins for the shape derivative. The conceptual rows
+$\sqrt{\bar v_i}u_i^\top$ have Gram matrix
+$H_*=\sum_i\bar v_i u_i u_i^\top$ with
+$(1-\nu/100)H\preceq H_*\preceq(1+\nu/100)H$.
+In particular $H_*\succeq I/2$ and the leverage score of row $i$ is
+\[
+ \bar v_i u_i^\top H_*^{-1}u_i\le2\bar v_i q_i\le4\bar w_i .
+\]
+For a sufficiently large absolute integer $c$, round up
+$p_i=\min\{1,4cL\nu^{-2}\bar w_i\}$ and form implicitly
+\[
+ \widehat H=\sum_i B_i\bar v_i u_i u_i^\top/\pi_i .
+\]
+Because $\sum_i\bar w_i\le12D$, we have
+$\sum_i\pi_i\le U=192cDL^5$. Use the cap $M_0=2U+110L$.
+
+Apply leverage-score sampling \cite[Lemma~4]{CLMMPS15:conf}
+(also Lemma~2.1 of the incremental draft) with accuracy $\nu/100$.
+Upward rounding simply enlarges the leverage upper bounds. For the
+explicit failure probability, in coordinates whitened by $H_*$ each
+random summand has norm at most $\nu^2/(cL)$, and deterministic
+summands can be split into pieces of that size. Thus the matrix
+Chernoff bound \cite[Theorem~1.1]{T12:journal} gives
+\[
+ (1-\nu/100)H_*\preceq\widehat H\preceq(1+\nu/100)H_*
+\]
+except with probability at most $2D\exp(-cL/30000)\le2^{-110L}$.
+In particular $\op{\widehat H-H}\le\nu/10$. Whitening and splitting
+are only for analysis.
+
+For each sign run the power method on $I\pm(\widehat H-I)$.
+Both matrices have spectrum in $[1/2,2]$ on success. By
+\cite[Algorithm~1 and Lemma~2]{BDKKZ17:journal}, after $L^5$
+products from a uniform sign vector the Rayleigh quotient is at least
+\[
+ \lambda_{\max}\frac{1-\nu/20}{1+4D(1-\nu/20)^{2L^5}}
+ \ \ge\ \lambda_{\max}-\nu/5
+\]
+with probability at least $3/16$. This needs no spectral gap.
+Try $O(L)$ independent starts per sign. Among all resulting vectors
+choose the one of largest absolute Rayleigh quotient for $\widehat H-I$.
+Report this magnitude, its vector and the sign of the quotient
+(choose $+1$ for zero). On joint success the magnitude differs from
+$\beta$ by at most $3\nu/10$, and the signed quotient on this vector for
+$X$ is at least $\beta-4\nu/10$ after multiplication by the reported sign.
+This gives the required guarantees. Use unnormalized vectors, squared
+norms, and $P=yy^\top/(y^\top y)$, ignoring zero iterates.
+A product uses $C$ and $C^\top$ once and $O(M_0)$ scalar-weighted
+row operations, using actual slacks for the sampled rows.
+Neither individual $u_i$ nor the dense sum need be formed.
+\end{proof}
+
+\section{Correctness and total cost under deletions}\label{assembly}
+\subsection{Order of operations and adaptive correctness}
+The following conventions specify the interfaces between the schedule
+and its reports.
+\begin{enumerate}
+\item At initialization, and after every action, factor step or point
+step, check the stopping condition $\theta\le0$ first. Otherwise
+update the table, save the state and obtain its gradient report.
+Even a state with no subsequent point step gets a report.
+\item Use that saved estimate for the centering test; on passing
+the test, compute the spectral report from the same state's table
+and a fresh sample. At initialization the two tests are unnecessary
+because the start is already a centered state.
+\item When $Z$ changes without a numerical action, keep the
+entire state, table and reports unchanged. In particular the sum
+on $Z$ always uses a single table, and every row present at a saved
+index is eligible for sampling there, even if its removal is deferred.
+\end{enumerate}
+
+\begin{lemma}[Simultaneous accuracy]\label{lem:dec:success}
+With probability at least $1-\delta$, up to termination or the deterministic cutoff,
+every table, gradient and spectral report meets its requirements and no sample size cap is exceeded.
+\end{lemma}
+\begin{proof}
+\emph{Fresh randomness.}
+Use independent randomness for the trees, the table queries and
+refreshes, the spectral calls and the history estimates. For the
+moment replace each tree by an exact list oracle. Every fresh
+estimate then applies to fixed inputs conditional on the past.
+In particular a history link uses no signs from the saved estimate;
+its endpoints may depend on that estimate. For the tree queries
+using new factor projections, condition on the interval before
+drawing those projections. The norm estimates at refresh use fresh
+bits after the refresh set is determined. Independence across rows
+is not required for these union bounds.
+
+Stop the analysis at the first failed guarantee or the step cutoff.
+Up to that point the deterministic lemmas apply to prefixes:
+the first state is safe; the local and suffix bounds use only past
+successful tests for the next state; the endpoint proof uses only
+states already reached. The estimates and table guarantees needed
+therefore apply before making the next decision. More formally,
+condition just before a fresh call or batch on a prefix with no
+previous failures. Each guarantee in that batch fails with
+probability at most $2^{-100L}$ under this conditioning. Take the
+union bound within the batch first, without conditioning on any
+other outcome in that batch, then sum over possible first failing
+batches.
+
+\emph{Reused randomness.} Condition now on
+the entire exact-list run, including adversary randomness, independent
+of the tree signs. For each tree query all scales and vectors on
+that run are fixed. Require accurate norm estimates at every node,
+including nodes that need not be visited. Union bound over those
+nodes and queries. On success the actual run agrees by induction
+with the exact-list run, including the order of returned indices
+and subsequent random choices (use separate streams). This step
+would not follow merely from an approximate heavy-hitter list:
+two different legal outputs could lead to two different futures.
+Here every returned label is checked exactly and the good tree
+returns the entire deterministic list.
+
+\emph{Failure probability.}
+There are only $m^{O(1)} L^{O(1)}$ events: for example the tree
+and table events use $O((1+DL^{30})mL^3)$ tests, with only
+$O(1+DL^{30})$ entire history and spectral calls. Even at the cutoff there are
+$O(DL^{62})$ individual history experiments by Lemma~\ref{history},
+including their sample size tests. The per-event
+failure bounds $2^{-100L}$, increasing repetition constants if
+necessary, give total less than $\delta$. All procedures can abort
+with arbitrary fallback on undefined operations or cutoff; one
+can also cap the total work at the proved bound with large absolute
+constants. No such fallback occurs on the good event.
+
+\end{proof}
+\begin{proof}[Proof of Theorem~\ref{main}]
+Apply Lemma~\ref{normalize}. If the numerical algorithm starts,
+its initialization is valid for any remaining nonempty list.
+
+On the event of Lemma~\ref{lem:dec:success}, Lemmas~\ref{local} and~\ref{suffix} keep every nonterminal state safe.
+Lemma~\ref{count} then rules out reaching the cutoff, so the algorithm answers each request before the next update.
+Lemmas~\ref{lem:dec:answers} and~\ref{normalize} give the two claimed output implications.
+
+\emph{Total cost.} On this event the count, correctness and table lemmas apply.
+There are $\ot(D)$ spectral calls and gradient experiments at
+$\ot(m+D^2)$ each. Rank-one factor and point updates cost $O(D^2)$
+each; exact evaluation for the one row being relaxed costs
+$O(D^2+k)$ per test, with at most one final test per batch plus
+one per relaxation. Deferral uses a running sum, with a scan
+of at most $m$ entries on each batch if needed. Outputs cost
+$O((n+1)D)$. Including initialization, snapshots and tracking,
+the total is $\ot(mD^{3/2}+D^3)=\ot(nd^{3/2}+d^3)$.
+\end{proof}
+
+\subsection{Reporting a dual certificate}\label{sec:dec:witness}
+Instead of printing a dense dual after every deletion, one may
+send $(z,C,\tau)$ once at each new numerical state reporting no ball
+and reference that state when only $Z$ changes. The verifier
+repeats the preprocessing of Lemma~\ref{normalize}; before the
+numerical start the label of a live impossible row suffices.
+Thereafter use the permanent and currently live processed rows $J'$
+with their normalized, unrelaxed offsets.
+Put $M'=\sum_{J'} w_i u_i u_i^\top$ and
+$g'=\tau C^\top e-\sum_{J'}w_i u_i$. Check positive slacks,
+nonsingular matrices and $\tau>0$, then reconstruct
+$y_i=(w_i/s_i)(1+u_i^\top (M')^{-1}g')$.
+It suffices to check $y\ge0$, $\sum y_i \tilde a_i=\tau e$ and
+$\sum y_i \tilde b_i>-\tau r_\circ$. These exclude a feasible lift at $-r_\circ$.
+At a valid output, Lemma~\ref{dual} gives just these multipliers
+and $\sum y_i \tilde b_i\ge\tau\theta-5D>-\tau r_\circ$.
+The extra output costs $\ot(D^3+n)$; verification work is not
+included. Even revealing these witnesses at output times preserves
+the coupling: the exact-list run determines them without the tree
+signs, and later report samples remain fresh.
+
+\subsection{Dependence on the logarithmic factors}
+To illustrate the cost of this proof, the following is a loose
+accounting in powers of $L$. There are $O(DL^{14})$ changes.
+The history tree uses $O(DL^{46})$ experiments, counting $O(L)$
+independent averages, $L^{30}$ for accuracy, and $O(L)$ levels.
+Each uses $O(L^3)$ sign projections shared by at most $192D+110L$ selected rows and $O(mL)$ work to choose them.
+A spectral call uses $O(L^6)$ products with $O(DL^5)$ sampled rows.
+In the tracker, summing squared masses before the threshold
+factor gives $O(\ell_0 mL^{16})$: the projection sum costs at most $O(L^2)$, and the sum of interval
+lengths over levels for a given step is at most $2\ell_0$.
+Thus there are at most $O(\ell_0 mL^{32})$ hits. A refresh uses
+$O(L^{17})$ sign projections, shared across its batch, and
+updates at most $O(L)$ trees of depth $O(L)$ with $O(L)$
+signed sums per node. In particular a loose common upper bound
+for the full run is $O((mD^{3/2}+D^3)L^{52})$. To see the slack
+in this exponent, the principal terms before simplification are as
+follows, all on the success event.
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Source & Upper bound on operations\\
+\midrule
+Gradient experiments & $O(DL^{46}(mL+D^2L^4))$\\
+Spectral products and sampling & $O(DL^{14}(mL+D^2L^{11}))$\\
+Building and updating trees & $O((m(1+DL^{14}/\ell_0)+\ell_0 mL^{32}+DL^{14})DL^3)$\\
+Tree traversal & $O((DL^{16}+\ell_0 mL^{32})DL^2)$\\
+Refresh projections & $O((D^3L^{14}+(\ell_0 mL^{32}+m(1+DL^{14}/\ell_0)+DL^{14})D)L^{17})$\\
+\bottomrule
+\end{tabular}
+\end{center}
+For traversal, there are $O(DL^{16})$ queries; each expanded node
+costs $O(DL)$ including testing its children, and summing across
+depths gives another $O(L)$. The rebuild term counts $m$ refreshed
+rows per boundary. Since $\ell_0$ is computed by doubling, a deterministic
+work limit can use a sufficiently large constant times
+$(mD\ell_0+D^3)L^{52}$, with no operation on a fractional power of $D$.
+The large exponent makes this an asymptotic bound.
+
+\section{From feasibility to fixed-objective optimization}\label{levels}
+We now prove Theorem~\ref{opt}. Maintaining feasibility at a fixed
+objective threshold is a standard route to dynamic optimization; see
+\cite[Section~2.5.2]{BKS23:conf} for packing and covering and
+\cite[Theorems~1.4 and 1.6]{CKLMP24:conf},
+\cite[Theorems~1.6 and 1.7]{BCKLM24:conf} for min-cost flow.
+For example, the decremental flow algorithm runs threshold tests at
+geometrically spaced costs in parallel to obtain multiplicative accuracy.
+Our objective may change sign. For additive error it suffices to keep
+one level active and restart only after a certified decrease.
+The feasibility algorithm can be stopped after any answer, including
+its initial answer. We use this in two ways: to search for a good
+point at a single time, and to wait for a better one across many
+deletions. Only the latter use requires an online algorithm.
+
+\subsection{One feasibility test for each objective level}
+A negative answer on an objective slice does not by itself lower-bound
+the optimum. For example, an entire line segment in the plane permits
+\nb\ at every level. Two geometric observations resolve this problem.
+The first obtains a ball once for the whole remaining stream. The
+second contracts it toward a minimizer each time a level is tested.
+Only the analysis needs the minimizer.
+
+\begin{lemma}[Obtaining an interior ball]\label{interior}
+One instance of Theorem~\ref{main} suffices to give valid \nb\ answers
+until it returns a point $p$ with $B_2(p,R)\subseteq K_t$ for the current
+and every later $t$, where $R=r/(2d)$.
+\end{lemma}
+\begin{proof}
+For this instance only, replace every inequality, including the $2d$
+box faces, by
+\[
+ a^\top x\ge b+(r/2)\|a\|_\infty.
+\]
+Use the original outer box, add the tightened faces as permanent rows,
+and request radius $r/2$. If $B_2(z,r)\subseteq K_t$, each original
+slack at $z$ is at least $r\|a\|_2$. Subtracting the tightening leaves
+at least $(r/2)\|a\|_2$, so the new system contains $B_2(z,r/2)$.
+Thus a negative answer rules out the original $r$-ball. Conversely,
+at a returned point $p$ every original slack is at least
+$(r/2)\|a\|_\infty\ge R\|a\|_2$. This also covers zero rows. The ball
+persists because only deletions follow.
+\end{proof}
+
+From the first such point onward, use only the \emph{original} live
+rows and box. For a level $u$ run Theorem~\ref{main} with one permanent
+row $f(x)\le u$ and radius
+\[
+ \rho=\lambda R,\qquad \lambda=\eps/16.
+\]
+The level stays fixed for the life of an instance.
+
+\begin{lemma}[Level test]\label{slice}
+If $K_t$ contains an $R$-ball, the level test returns either a feasible
+point of value at most $u$ or, on \nb, the bound $\OPT_t>u-\lambda$.
+\end{lemma}
+\begin{proof}
+Apply the standard contraction from the proof of
+\cite[Theorem~42, following (10.2)]{LSW15:conf} (also the
+incremental draft, Lemma~8.7). For a minimizer $x^*$ on $K_t$,
+\[
+ (1-\lambda)x^*+\lambda B_2(p,R)
+ =B_2((1-\lambda)x^*+\lambda p,\rho)\subseteq K_t.
+\]
+The value at each point of this ball is at most
+$(1-\lambda)\OPT_t+\lambda/2\le\OPT_t+\lambda$.
+If $\OPT_t\le u-\lambda$, the entire ball fits in the slice,
+precluding \nb. A point answer satisfies the additional row directly.
+\end{proof}
+
+\subsection{When to replace the incumbent}
+At the start of a phase find a point within $\eps/4$ of optimal.
+Keep its value $U$ fixed and test the level $U-\eps/2$ after each
+deletion. The gap between $\eps/4$ and $\eps/2$ ensures that a point
+answer requires progress in the \emph{true} minimum. The gap between
+$\eps/2$ and $\eps$ allows for the loss in Lemma~\ref{slice}.
+
+\begin{algorithm}[ht]
+\caption{Maintaining an approximate minimizer}\label{maintain}
+\begin{algorithmic}[1]
+\Require Original stream, $c,r,\eps,\delta$; propagate any abort
+\State $q\gets\lceil\log_2(8/\eps)\rceil$; use fresh bits and failure budget $\delta/(1+(n+1)(q+1))$ per call
+\State Start the tightened instance of Lemma~\ref{interior}; read its first answer
+\While{the answer is \nb}
+  \State Report \nb; pass the next deletion to this instance and read its answer
+\EndWhile
+\State Save the point $p$ and discard the tightened instance
+\If{$c=0$} \State Output $p$ now and after all subsequent deletions; stop \EndIf
+\State $j\gets0$
+\Loop
+  \If{$j\ge n+1$ or $j\eps>4$} \State Abort \EndIf
+  \State $j\gets j+1$
+  \State $x\gets\Call{Optimize}{K_t,p,\eps/4}$ using Lemma~\ref{bisect}; $U\gets f(x)$
+  \State Start a fresh level test at $U-\eps/2$ and read its first answer
+  \While{the answer is \nb}
+    \State Report $x$; pass the next deletion to this test and read its answer
+  \EndWhile
+  \State Discard the test and start the next phase at the current time
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+In Algorithm~\ref{maintain} each request for a deletion ends the
+algorithm if the stream ends. Maintain the original live labels in
+parallel; $K_t$ as an argument means access to these rows and the box.
+The counter $j$ counts phases already started. The two tests on $j$
+cap the cost even if a previous answer was incorrect.
+
+\begin{lemma}[Optimization at one time]\label{bisect}
+Given $p$ from Lemma~\ref{interior}, the optimization in
+Algorithm~\ref{maintain} needs only $q=\lceil\log_2(8/\eps)\rceil$
+fresh initial level tests and no deletions.
+\end{lemma}
+\begin{proof}
+Use bisection with the one-sided error of Lemma~\ref{slice}.
+Start with lower bound $\ell=-1/2$, feasible point $x=p$ and upper bound
+$U=f(x)$. Repeat $q$ times with $u=(\ell+U)/2$. On a point answer $y$
+replace $x$ by $y$ and $U$ by $f(y)$. On \nb\ replace $\ell$ by
+$\max\{\ell,u-\lambda\}$. Lemma~\ref{slice} preserves
+$\ell\le\OPT_t\le f(x)=U$ in either case. A width $w$ becomes at most
+$w/2+\lambda$. The final width is at most
+$2^{-q}+2\lambda\le\eps/4$. Return $x$.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{opt}]
+First suppose all feasibility instances give valid answers.
+Lemma~\ref{interior} justifies the initial loop and establishes the
+hypothesis of every subsequent level test. For $c=0$ this already
+proves correctness. Otherwise suppose a phase starts at time $a$.
+Lemma~\ref{bisect} gives
+\[
+ x\in K_a,\qquad \OPT_a\le U=f(x)\le\OPT_a+\eps/4.
+\]
+The initial level $U-\eps/2$ is strictly below $\OPT_a$, so the first
+answer must be \nb. At every \nb\ in this phase, including the first,
+$x$ is feasible by nesting and Lemma~\ref{slice} gives
+\[
+ U-\OPT_t<\eps/2+\lambda=9\eps/16.
+\]
+Thus each report in the inner loop is correct. If a point is found
+at time $b$, then
+\[
+ \OPT_b\le U-\eps/2\le\OPT_a-\eps/4.
+\]
+In particular $b>a$. The algorithm reoptimizes immediately at $b$,
+before reporting or receiving another deletion. The next phase therefore
+answers this snapshot exactly once. By induction the phase starts are
+strictly increasing and the decreases telescope to at most $\Delta$.
+There are at most $1+\min\{T,4\Delta/\eps\}$ phases.
+
+\emph{Adaptive calls.}
+Set $M=1+(n+1)(q+1)$ and use fresh independent bits and failure
+parameter $\delta/M$ for each launch. Abort before a phase that
+would exceed $n+1$ phases or whose number of preceding phases times
+$\eps$ exceeds $4$. These guards never fire on valid runs.
+Condition on the history immediately before each launch, not on the
+future length of its run. The surrounding algorithm and adversary
+induce a strategy using only the new instance's outputs and independent
+external randomness. In particular each negative level answer exposes
+only the stored point to the adversary. A stopped run may be extended
+by an arbitrary legal continuation. Theorem~\ref{main} therefore bounds
+the conditional probability of any failure in this call by $\delta/M$.
+There are at most $M$ launches, so with probability at least $1-\delta$
+the preceding deterministic analysis applies throughout.
+
+\emph{Work.}
+The first call has $n+2d$ rows. Each phase uses $q+1$ calls with at most
+$n+1$ rows apiece. Since $\rho=r\eps/(32d)$, the logarithms in
+Theorem~\ref{main} are $O(\log((n+d)/(\delta r\eps)))$ throughout.
+Thus the first call and each phase cost $\ot(nd^{3/2}+d^3)$ each,
+including $O((n+d)d)$ to form inputs per launch. Every deletion is
+forwarded at most once, and writing all answers takes $O((T+1)d)$.
+The phase count gives the refined bound. The guards and individual
+caps give the worst-case bound even on failure; $q$ can be computed
+by doubling. No knowledge of $\Delta$ or $T$ is needed.
+\end{proof}
+
+\section{Scope and further questions}
+\paragraph{The cost of a new level.}
+Theorem~\ref{opt} pays for a fresh feasibility computation after each
+substantial drop. Even if a single deletion changes the value by nearly
+one, Lemma~\ref{bisect} locates the new value in logarithmically many
+tests. In contrast, deleting successive lower bounds spaced by $\eps$
+in normalized objective value can cause a restart at every deletion.
+Can one reuse the work across levels? The extra objective row tightens
+when the level decreases, whereas all changes within an instance relax
+the constraints.
+
+\paragraph{The cost of tracking rows.}
+The bound on the number of steps would allow $\ot(n+d^2)$ work
+per step. The extra factor $\sqrt d$ in the leading term comes from
+the table of Lemma~\ref{table}, not from gradient estimation.
+Can one detect large changes in $A_z C$ without either rebuilding
+all row sketches or paying for the squared motion over a long interval?
+
+\paragraph{Deletions versus mixed updates.}
+An insertion may invalidate the point used for comparison in
+Lemma~\ref{count}. In Lemma~\ref{budget} it can also introduce a row present at the
+later endpoint but absent at the earlier endpoint. Removing that row
+from the comparison would discard a term from the very gradient
+whose norm must be small. The present analysis therefore gives
+neither a mixed-update bound nor an obstruction to other methods.
+
+\paragraph{Arithmetic versus finite precision.}
+The determinant term and box bounds control $F$ without a numerical
+condition estimate for each saved factor. Rank alone suffices in
+Lemma~\ref{budget} because the two factor-coordinate vectors are compared
+exactly off the changing subspace. A bit-complexity result would
+also have to control errors in that cancellation, in the reused
+tables and in the accumulated gradient estimates.
+
+\appendix
+\section{Conditional results}
+\begin{assumption}[Randomized Orthogonal Vectors in a specified model]\label{ov}
+Fix a computational model. For every $\gamma>0$ there is a constant
+$C\ge1$ such that no randomized algorithm in this model, with error at
+most $1/3$, solves the following problem in $O(N^{2-\gamma})$ time:
+given two lists of $N$ Boolean vectors of dimension
+$D=\lceil C\log_2 N\rceil$, decide whether some cross pair has dot
+product zero.
+\end{assumption}
+
+The dimension quantifiers follow Williams
+\cite[Conjecture~1.1, full version]{W18:conf}, which states the
+one-list conjecture. A one-list instance with nonzero vectors can be
+given as both lists, since no nonzero vector is orthogonal to itself.
+A zero vector can be handled directly for $N\ge2$. The randomized
+two-list formulation also appears in
+\cite[Section~8.3, before Corollary~8.3]{HM26:arxiv}. We state
+the hypothesis explicitly because the model matters. Its versions for a word RAM with
+$O(\log N)$-bit words and for the arithmetic model of Section~1 are
+separate assumptions. In the word model take explicit binary rational
+point outputs and charge for writing them.
+
+The reduction uses permanent constraints for one list and query
+constraints for the other, as in \cite[Section~4.1, (4.1)--(4.4)]{BKS23:conf}.
+Their partially dynamic lower bound (Theorem~4.3) uses rollback
+between queries and concerns worst-case update time. To obtain a
+total-time bound for a single uninterrupted stream, we separate
+successive queries by objective value. For an earlier use of
+successive values in a monotone graph reduction see \cite[Section~4]{D16:conf}.
+
+\begin{theorem}\label{barrier}
+Under Assumption~\ref{ov} in the model being charged, for any fixed
+$0<\gamma\le1$ there is no algorithm in that model with total cost
+\[
+ \ot\left((nd^{3/2}+d^3)(1/\eps)^{1-\gamma}\right)
+\]
+uniformly over dimensions, with simultaneous success probability at
+least $2/3$ for the optimization problem of Section~1. This holds even
+for a fixed coordinate objective, $r=1/4$, and a predetermined sequence
+of $n/2$ deletions, with every snapshot containing an $r$-ball.
+\end{theorem}
+
+\begin{proof}
+Let the lists be $A$ and $b_1,\ldots,b_N$. A zero vector in $A$
+immediately gives a yes instance. Otherwise use the box
+$[-1,1]^{D+1}$ with coordinates $(x,y)$ and maximize $y$, that is,
+minimize $-y/2$ in normalized units. Keep the $N$ permanent rows
+\[
+ a^\top(\mathbf 1+x)\ge1\qquad(a\in A).
+\]
+For $j=1,\ldots,N$ put $s_j=2b_j-\mathbf 1$, $t_j=j/(2N)$ and
+$\alpha=1/(4ND)$. Include all $N$ rows
+\begin{equation}\label{queryrow}
+ y\le t_j-\alpha(D-s_j^\top x)
+\end{equation}
+initially. Read the current output immediately before deleting row $j$,
+in increasing order of $j$.
+
+\emph{Thickness.}
+The ball of radius $1/4$ about $(\mathbf 1/2,-1/2)$ lies in the box.
+On it each $1+x_i$ is at least $5/4$, so all permanent rows hold.
+For every boxed $x$, the right side of~\eqref{queryrow} is at least
+$t_j-2D\alpha\ge0$, whereas $y\le-1/4$ on the ball.
+Consequently \nb\ is never a valid answer.
+
+\emph{Separation of successive questions.}
+At the reading for $j$, every later row $k$ permits $y=t_j$ for
+every boxed $x$, since $t_k-2D\alpha\ge t_j$. Row $j$ limits $y$
+to at most $t_j$. If every $a\in A$ has a common one with $b_j$,
+then $x=s_j$ satisfies every permanent row and attains $y=t_j$.
+If $a^\top b_j=0$ for some $a$, the coordinates in its support
+have $(s_j)_i=-1$. Thus every feasible point satisfies
+\[
+ D-s_j^\top x=\|x-s_j\|_1\ge a^\top(\mathbf1+x)\ge1.
+\]
+Row $j$ then forces $y\le t_j-\alpha$.
+Set $\eps=\alpha/6$. The allowed loss in $y$ is $2\eps=\alpha/3$,
+so a returned $y<t_j-\alpha/2$ identifies exactly the queries with
+an orthogonal partner on the simultaneous success event. One run
+decides the whole instance.
+
+\emph{Cost.}
+Here $n=2N$, $d=D+1$ and $1/\eps=24ND$.
+Building the rows costs $O(ND)$ arithmetic operations; clearing
+denominators gives integers with $O(\log N)$ bits for fixed $C$.
+Input construction and scheduling take $O(N\,\poly(\log N))$ word
+operations. Each output comparison costs
+one arithmetic comparison or, in the word model, time linear up to
+logarithms in the output length: cross-multiply by the threshold's
+$O(\log N)$-bit numerator and denominator. The proposed bound would give
+$O(N^{2-\gamma}\poly(\log N))$ for every fixed $C$, contradicting
+Assumption~\ref{ov} with saving $\gamma/2$.
+\end{proof}
+
+\paragraph{Dimension and model.}
+The quadratic scale is in the list size $N$, not $Nd$.
+Padding with unused box coordinates to $d=\Theta(N^\beta)$,
+$0<\beta<1$, preserves the ball, objective range and accuracy (keep
+the original $D$ in $\alpha$). Writing dense input now costs $O(Nd)$.
+The proposed total bound becomes
+\[
+ \ot\left(N^{2-\gamma+3\beta/2}+N^{1-\gamma+3\beta}\right),
+\]
+so the contradiction still holds for $0<\beta<2\gamma/3$.
+This argument gives no $n^{2-o(1)}d$ lower bound and does not exclude
+$n^2+n\,\poly(d)$ with logarithmic accuracy dependence. Small rational
+inputs alone do not bound the bit lengths of intermediate arithmetic
+results. To use the word-RAM hypothesis against an arithmetic algorithm,
+it would suffice to simulate it, including the output comparisons, on
+these instances with $N^{o(1)}$ overhead. No such simulation is proved
+here.
+
+\section{Comparison with static and positive LP algorithms}\label{baselines}
+For completeness, we give the conversions used for comparison.
+Neither reduction is needed in the proofs of Theorems~\ref{main}
+and~\ref{opt}.
+
+\paragraph{Static feasibility by $\ell_1$ regression.}
+Delete redundant rows,
+handle impossible rows directly, include the box faces and scale each
+remaining normal to infinity norm one. Write $m'$ for the resulting
+row count, $v=b+(r/2)\mathbf1-Ax$ for the tightened violations, and
+$M=3m'd$. Apply \cite[Theorem~1.2]{BLLSSSW21:conf} to minimize
+\[
+ \|v\|_1+|M+\mathbf1^\top v|\ \ge\ M+2\sum_i\max\{v_i,0\}
+\]
+to additive error $r/2$. This is an unconstrained $\ell_1$ regression
+with one extra row and coefficients of size $O(m'd)$. At the center
+of an $r$-ball all $v_i\le0$ and $M+\mathbf1^\top v\ge0$, so the
+minimum is $M$. In that case the returned point satisfies the original
+inequalities, including the box. Thus one may check the answer and
+report \nb\ if the check fails. The solver succeeds with high probability;
+for failure probability $\delta$ use $O(\log(2/\delta))$ independent
+trials and accept any checked feasible point. With $m'\le n+2d$,
+the running time is $\ot(nd+d^{5/2})$.
+
+\paragraph{Decremental feasibility by a positive LP.}
+We use the error convention of \cite[Section~3, (3.1)]{BKS23:conf}:
+the algorithm either reports infeasibility correctly or returns
+nonnegative variables satisfying the packing
+upper bounds to a factor $1+\eta$ and the covering lower bounds to a
+factor $1-\eta$.
+Suppose $1/r\le(n+d)^{O(1)}$. Apply Lemma~\ref{normalize}, so that
+$1/2<\|a_i\|_2\le1$ and $|b_i|\le\|a_i\|_1$. Introduce $p,q\ge0$
+with covering constraints $p_j+q_j\ge1$. When the sums are one and
+$x=p-q$, we have
+\[
+ a_i^\top x=\|a_i\|_1-2\sum_j|a_{ij}|z_{ij},\qquad
+ z_{ij}=\begin{cases}q_j&a_{ij}\ge0,\\p_j&a_{ij}<0.\end{cases}
+\]
+Impose the packing constraint
+$\sum_j |a_{ij}|z_{ij}\le h_i=(\|a_i\|_1-b_i-r/4)/2$,
+omitting coefficients below $r/(64d)$. An $r$-ball center gives
+an exact positive LP solution by taking $p=(\mathbf1+x)/2$,
+$q=\mathbf1-p$. In particular $h_i\ge r/8$ is necessary for such
+a ball. Until all rows violating this test disappear, answer \nb.
+Start the positive LP algorithm once this test passes for every live
+row. Keep unused packing rows as $0\le1$ so the nonzero data have
+polynomial spread in the dimensions of the positive LP. Simulate a deletion
+by reducing its packing entries to zero, using only the final answer.
+
+Take $\eta=r/(128\sqrt d)$, or a dyadic value smaller by at most a
+factor two. Normalize each returned pair by its sum, which is at
+least $1-\eta$. The original packing left side, including omitted
+entries, is then at most
+\[
+ h_i(1+\eta)/(1-\eta)+r/64\le h_i+r/8
+ \qquad(h_i\le\sqrt d).
+\]
+Consequently $x=p-q$ after normalization is exactly feasible. A
+negative answer rules out a ball by the forward implication. Both
+the number of nonzeros and the number of entry updates are $O(nd)$;
+we need read a positive solution only once. The total time by
+\cite[Theorem~3.1]{BKS23:conf} is therefore
+$\ot(nd/\eta^2+nd)=\ot(nd^2/r^2)$.
+
+\clearpage
+
+
+\bibliographystyle{alpha}
+\bibliography{refs}
+\end{document}
